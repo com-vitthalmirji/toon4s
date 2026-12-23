@@ -191,7 +191,7 @@ object Main {
         .text(
           "Strictness mode (default: strict). " +
             "'strict' enforces TOON v3.3 §14 (strict mode errors): count mismatches, indentation errors, etc. " +
-            "'lenient' accepts malformed input when possible."
+            "'lenient' recovers from wrong counts, repeated keys, uneven indentation, blank lines and skipped levels."
         ),
       opt[String]("delimiter")
         .valueName("comma|tab|pipe")

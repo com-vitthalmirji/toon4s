@@ -21,8 +21,15 @@ object Strictness {
   case object Strict extends Strictness
 
   /**
-   * Lenient mode: Relaxes validation, accepts malformed input when possible. Used for error
-   * recovery or tolerant parsing scenarios.
+   * Lenient mode: recovers from five kinds of problems (TOON v4.4 §14.4). Everything else is an
+   * error, as in strict mode.
+   *   - A wrong [N]: all items are decoded, however many there are
+   *   - A repeated key or field name: the last value wins
+   *   - Uneven indentation: a tab is one level, and spaces that do not fill a level are ignored
+   *   - Blank lines inside arrays
+   *   - Nested lines that start more than one level deeper
+   *
+   * As in TOON v3.3, a field such as `price[usd]: 5` is read with the brackets in its key.
    */
   case object Lenient extends Strictness
 

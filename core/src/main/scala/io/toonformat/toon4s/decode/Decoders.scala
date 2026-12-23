@@ -3,18 +3,28 @@ package decode
 
 import scala.annotation.tailrec
 import scala.collection.immutable.VectorMap
-import scala.collection.mutable.ArrayBuffer
 
 import Parser._
 import Validation._
 import io.toonformat.toon4s.{Constants => C, JsonValue}
 import io.toonformat.toon4s.{DecodeOptions, Delimiter}
 import io.toonformat.toon4s.JsonValue._
-import io.toonformat.toon4s.error.{DecodeError, ErrorLocation}
+import io.toonformat.toon4s.decode.parsers.DelimitedValuesParser
+import io.toonformat.toon4s.error.DecodeError
 
+/**
+ * Decodes the lines of a document.
+ *
+ * Every nested object, list and table reads its lines through a [[Scope]], and the root checks that
+ * no line is left over. So a line is either decoded or an error, never skipped.
+ */
 object Decoders {
 
-  // Quoting metadata is embedded via InternalKeyEncoding; see that object for the invariant.
+  private type Header = (ArrayHeaderInfo, Option[String])
+
+  private type Field = (String, JsonValue)
+
+  private val emptyObject = JObj(VectorMap.empty)
 
   def decode(input: String, options: DecodeOptions): JsonValue = {
     val isStrict = options.strictness == Strictness.Strict
@@ -22,6 +32,38 @@ object Decoders {
     val parsed = decodeScan(scan, options)
     PathExpander.expand(parsed, options)
   }
+
+  def decodeScan(scan: ScanResult, options: DecodeOptions): JsonValue =
+    scan.lines.headOption.fold[JsonValue](emptyObject) { first =>
+      val cursor = new LineCursor(scan.lines, scan.blanks)
+      if (first.depth > 0) Scope.reject(first, "The first line must not be indented")
+      val root = decodeRoot(first, cursor, options)
+      cursor.peek.foreach(Scope.reject(_, "Unexpected content after the root value"))
+      root
+    }
+
+  private def decodeRoot(
+      first: ParsedLine,
+      cursor: LineCursor,
+      options: DecodeOptions,
+  ): JsonValue = {
+    val content = first.content.trim
+    parseHeader(content, options) match {
+    case Some(header) if header._1.key.isEmpty =>
+      cursor.advance()
+      decodeArray(header, cursor, 0, options)
+    case None if content == "[]" || (cursor.length == 1 && isScalar(content)) =>
+      cursor.advance()
+      parsePrimitiveWithValidation(content, options)
+    case _ => decodeFields(Scope.at(0), cursor, options, VectorMap.empty)
+    }
+  }
+
+  private def parseHeader(content: String, options: DecodeOptions): Option[Header] =
+    parseArrayHeaderLine(content, Delimiter.Comma, options.strictness == Strictness.Strict)
+
+  /** A line without a colon holds a single value. */
+  private def isScalar(content: String): Boolean = findUnquotedChar(content, C.Colon) < 0
 
   /** Parse primitive token with string length validation. */
   private def parsePrimitiveWithValidation(token: String, options: DecodeOptions): JsonValue = {
@@ -34,380 +76,178 @@ object Decoders {
     result
   }
 
-  def decodeScan(scan: ScanResult, options: DecodeOptions): JsonValue = {
-    if (scan.lines.isEmpty) JObj(VectorMap.empty)
-    else {
-      val cursor = new LineCursor(scan.lines, scan.blanks)
-      implicit val strictness: Strictness = options.strictness
-      val isStrict = options.strictness == Strictness.Strict
-
-      val rootArray = cursor.peek.flatMap {
-        first =>
-          if (isArrayHeaderAfterHyphen(first.content)) {
-            parseArrayHeaderLine(first.content, Delimiter.Comma, isStrict).map {
-              case (header, inline) =>
-                cursor.advance()
-                decodeArrayFromHeader(header, inline, cursor, 0, options)
-            }
-          } else None
-      }
-
-      rootArray.getOrElse {
-        if (scan.lines.length == 1 && cursor.peek.exists(line => !isKeyValueLine(line)))
-          parsePrimitiveWithValidation(cursor.peek.get.content.trim, options)
-        else decodeObject(cursor, 0, options)
-      }
-    }
-  }
-
-  private def isKeyValueLine(line: ParsedLine): Boolean = {
-    val content = line.content
-    content.headOption match {
-    case Some('"') =>
-      val closing = findClosingQuote(content, 0)
-      closing != -1 && content.substring(closing + 1).contains(C.Colon)
-    case _ => content.contains(C.Colon)
-    }
-  }
-
-  final private case class KeyValueParse(
-      key: String,
-      value: JsonValue,
-      followDepth: Int,
-      quoted: Boolean,
-  )
-
-  private def decodeObject(
+  /**
+   * Decode the fields of an object.
+   *
+   * @param before
+   *   Fields that are already known: a list item carries its first field on the hyphen line
+   */
+  private def decodeFields(
+      scope: Scope,
       cursor: LineCursor,
-      baseDepth: Int,
       options: DecodeOptions,
+      before: VectorMap[String, JsonValue],
   ): JsonValue = {
-    validateDepth(baseDepth, options)
-    val isStrict = options.strictness == Strictness.Strict
-    val builder = VectorMap.newBuilder[String, JsonValue]
-    val seenKeys = if (isStrict) new scala.collection.mutable.HashSet[String]() else null
-    var targetDepth = Option.empty[Int]
-    var continue = true
-    while (continue) {
-      cursor.peek match {
-      case None                                 => continue = false
-      case Some(line) if line.depth < baseDepth => continue = false
-      case Some(line)                           =>
-        val td = targetDepth.orElse(Some(line.depth))
-        if (td.contains(line.depth)) {
-          cursor.advance()
-          val KeyValueParse(key, value, _, quoted) =
-            decodeKeyValue(line.content, cursor, line.depth, options)
-          val storedKey = InternalKeyEncoding.encode(key, quoted)
-          if (isStrict) {
-            if (seenKeys.contains(storedKey))
-              throw DecodeError.Syntax(
-                s"Duplicate key '${if (quoted) "\"" + key + "\"" else key}' at the same depth"
-              )
-            seenKeys += storedKey
-          }
-          builder += ((storedKey, value))
-          targetDepth = td
-        } else continue = false
-      }
-    }
-    JObj(builder.result())
-  }
-
-  private def decodeKeyValue(
-      content: String,
-      cursor: LineCursor,
-      baseDepth: Int,
-      options: DecodeOptions,
-  ): KeyValueParse = {
-    val isStrict = options.strictness == Strictness.Strict
-    val keyQuoted = content.dropWhile(_.isWhitespace).headOption.contains('"')
-    parseArrayHeaderLine(content, Delimiter.Comma, isStrict) match {
-    case Some((header, inline)) if header.key.nonEmpty =>
-      val arrayValue = decodeArrayFromHeader(header, inline, cursor, baseDepth, options)
-      KeyValueParse(header.key.get, arrayValue, baseDepth + 1, keyQuoted)
-    case _ =>
-      val (key, restIndex) = parseKeyToken(content, 0)
-      val rest = content.substring(restIndex).trim
-      if (rest.isEmpty) {
-        cursor.peek match {
-        case Some(next) if next.depth > baseDepth =>
-          val nested = decodeObject(cursor, baseDepth + 1, options)
-          KeyValueParse(key, nested, baseDepth + 1, keyQuoted)
-        case _ =>
-          KeyValueParse(key, JObj(VectorMap.empty), baseDepth + 1, keyQuoted)
-        }
-      } else {
-        KeyValueParse(key, parsePrimitiveWithValidation(rest, options), baseDepth + 1, keyQuoted)
-      }
-    }
-  }
-
-  private def decodeArrayFromHeader(
-      header: ArrayHeaderInfo,
-      inlineValues: Option[String],
-      cursor: LineCursor,
-      baseDepth: Int,
-      options: DecodeOptions,
-      rowDepthOffset: Int = 1,
-      allowRowDepthFallback: Boolean = false,
-  ): JsonValue = {
-    inlineValues match {
-    case Some(inline) => decodeInlinePrimitiveArray(header, inline, options)
-    case None         =>
-      if (header.fields.nonEmpty)
-        JArray(
-          decodeTabularArrayWithFallback(
-            header,
-            cursor,
-            baseDepth,
-            options,
-            rowDepthOffset,
-            allowRowDepthFallback,
+    @tailrec
+    def loop(fields: VectorMap[String, JsonValue]): VectorMap[String, JsonValue] =
+      scope.nextLine(cursor) match {
+      case Some(line) =>
+        cursor.advance()
+        val (key, value) = decodeField(line, line.content, scope.depth, cursor, options)
+        if (options.strictness == Strictness.Strict && fields.contains(key))
+          Scope.reject(
+            line,
+            s"Duplicate key '${InternalKeyEncoding.decode(key)._1}' at the same depth",
           )
-        )
-      else JArray(decodeListArray(header, cursor, baseDepth, options))
+        loop(fields.updated(key, value))
+      case None => fields
+      }
+
+    JObj(loop(before))
+  }
+
+  /**
+   * Decode one field, with the lines nested under it.
+   *
+   * @param content
+   *   Text of the field, which on a hyphen line is what follows the hyphen
+   * @param depth
+   *   Depth of the field. A field on a hyphen line is one level deeper than the hyphen (spec §10)
+   */
+  private def decodeField(
+      line: ParsedLine,
+      content: String,
+      depth: Int,
+      cursor: LineCursor,
+      options: DecodeOptions,
+  ): Field = {
+    val (key, value) = parseHeader(content, options) match {
+    case Some(header) =>
+      val key = header._1.key.getOrElse(Scope.reject(line, "An array in an object needs a key"))
+      (key, decodeArray(header, cursor, depth, options))
+    case None =>
+      val (key, valueStart) = parseKeyToken(content, 0)
+      val token = content.substring(valueStart).trim
+      if (token.nonEmpty) (key, parsePrimitiveWithValidation(token, options))
+      else {
+        val scope = Scope.open(cursor, depth + 1, options)
+        if (scope.nextLine(cursor).nonEmpty) validateDepth(scope.start, options)
+        (key, decodeFields(scope, cursor, options, VectorMap.empty))
+      }
+    }
+    (InternalKeyEncoding.encode(key, content.startsWith("\""), options.expandPaths), value)
+  }
+
+  /**
+   * Decode an array, whose header has just been read.
+   *
+   * @param depth
+   *   Depth of the header
+   */
+  private def decodeArray(
+      header: Header,
+      cursor: LineCursor,
+      depth: Int,
+      options: DecodeOptions,
+  ): JsonValue = {
+    val (info, inlineValues) = header
+    validateDeclaredLength(info.length, options)
+    inlineValues match {
+    case Some(values)                 => decodeInlineArray(info, values, options)
+    case None if info.fields.nonEmpty =>
+      JArray(decodeTable(info, Scope.open(cursor, depth + 1, options), cursor, options))
+    case None =>
+      JArray(decodeList(info, Scope.open(cursor, depth + 1, options), cursor, options))
     }
   }
 
-  private def decodeInlinePrimitiveArray(
+  private def decodeInlineArray(
       header: ArrayHeaderInfo,
       inlineValues: String,
       options: DecodeOptions,
   ): JsonValue = {
-    validateArrayLength(header.length, options)
-    if (inlineValues.trim.isEmpty) {
-      assertExpectedCount(0, header.length, "inline array items")(options.strictness)
-      JArray(Vector.empty)
-    } else {
-      val values = parseDelimitedValues(inlineValues, header.delimiter)
-      val primitives = mapRowValuesToPrimitives(values)
-      assertExpectedCount(primitives.length, header.length, "inline array items")(
-        options.strictness
-      )
-      JArray(primitives)
-    }
+    val values = DelimitedValuesParser
+      .parseDelimitedValues(inlineValues, header.delimiter, options.maxArrayLength)
+    assertExpectedCount(values.length, header.length, "inline array items")(options.strictness)
+    JArray(mapRowValuesToPrimitives(values))
   }
 
-  private def decodeListArray(
+  private def decodeList(
       header: ArrayHeaderInfo,
+      scope: Scope,
       cursor: LineCursor,
-      baseDepth: Int,
       options: DecodeOptions,
   ): Vector[JsonValue] = {
-    validateArrayLength(header.length, options)
-    val buffer = ArrayBuffer.empty[JsonValue]
-    val declaredDepth = baseDepth + 1
-    val itemDepth = cursor.peek.map(_.depth).filter(_ > baseDepth).getOrElse(declaredDepth)
-    var startLine: Option[Int] = None
-    var endLine: Option[Int] = None
-    var continue = true
-
-    while (continue && !cursor.atEnd && buffer.length < header.length) {
-      cursor.peek match {
-      case Some(line) if line.depth >= itemDepth =>
-        val isListItem =
-          line.content.startsWith(C.ListItemPrefix) || line.content == C.ListItemMarker
-        if (line.depth == itemDepth && isListItem) {
-          if (startLine.isEmpty) startLine = Some(line.lineNumber)
-          val item = decodeListItem(cursor, itemDepth, options)
-          buffer += item
-          cursor.current.foreach(cur => endLine = Some(cur.lineNumber))
-        } else {
-          continue = false
-        }
-      case _ =>
-        continue = false
+    @tailrec
+    def loop(items: Vector[JsonValue]): Vector[JsonValue] =
+      scope.nextLine(cursor) match {
+      case Some(line) if isListItem(line.content) =>
+        validateNextItem(items.length, header.length, "list array items", options)
+        cursor.advance()
+        loop(items :+ decodeListItem(line, cursor, scope.depth, options))
+      case Some(line) => Scope.reject(line, "Expected a list item")
+      case None       => items
       }
-    }
 
-    val items: Vector[JsonValue] = buffer.toVector
-    def runValidations(): Unit = {
-      assertExpectedCount(items.length, header.length, "list array items")(options.strictness)
-      for {
-        start <- startLine
-        end <- endLine
-      } validateNoBlankLinesInRange(start, end, cursor.getBlankLines, "list array")(
-        options.strictness
-      )
-      validateNoExtraListItems(cursor, itemDepth, header.length)(options.strictness)
-    }
-    runValidations()
+    val firstLine = cursor.peek
+    val items = loop(Vector.empty)
+    assertExpectedCount(items.length, header.length, "list array items")(options.strictness)
+    for {
+      first <- firstLine if items.nonEmpty
+      last <- cursor.current
+    } validateNoBlankLinesInRange(
+      first.lineNumber,
+      last.lineNumber,
+      cursor.getBlankLines,
+      "list array",
+    )(options.strictness)
     items
   }
 
-  private def decodeTabularArray(
-      header: ArrayHeaderInfo,
-      cursor: LineCursor,
-      baseDepth: Int,
-      options: DecodeOptions,
-      rowDepthOffset: Int,
-  ): Vector[JsonValue] = {
-    validateArrayLength(header.length, options)
-    val rows = ArrayBuffer.empty[JsonValue]
-    val declaredDepth = baseDepth + rowDepthOffset
-    val rowDepth = cursor.peek.map(_.depth).filter(_ > baseDepth).getOrElse(declaredDepth)
-    var startLine: Option[Int] = None
-    var endLine: Option[Int] = None
-    var continue = true
-
-    while (continue && !cursor.atEnd && rows.length < header.length) {
-      cursor.peek match {
-      case Some(line) if line.depth == rowDepth =>
-        if (startLine.isEmpty) startLine = Some(line.lineNumber)
-        cursor.advance()
-        val values: Vector[String] = parseDelimitedValues(line.content, header.delimiter)
-        assertExpectedCount(values.length, header.fields.length, "tabular row values")(
-          options.strictness
-        )
-        // Build the row map directly: parse every value (so a non-primitive still errors) and
-        // insert pairs while header fields remain, matching the strict zip truncation. Avoids the
-        // intermediate primitives Vector and pair Vector per row.
-        val rowBuilder = VectorMap.newBuilder[String, JsonValue]
-        val fieldIter = header.fields.iterator
-        val valueIter = values.iterator
-        while (valueIter.hasNext) {
-          val primitive = mapTokenToPrimitive(valueIter.next())
-          if (fieldIter.hasNext) rowBuilder += ((fieldIter.next(), primitive))
-        }
-        rows += JObj(rowBuilder.result())
-        cursor.current.foreach(cur => endLine = Some(cur.lineNumber))
-      case Some(line) if line.depth < rowDepth =>
-        continue = false
-      case Some(_) =>
-        continue = false
-      case None =>
-        continue = false
-      }
-    }
-
-    val table: Vector[JsonValue] = rows.toVector
-    def runValidations(): Unit = {
-      assertExpectedCount(table.length, header.length, "tabular rows")(options.strictness)
-      for {
-        start <- startLine
-        end <- endLine
-      } validateNoBlankLinesInRange(start, end, cursor.getBlankLines, "tabular array")(
-        options.strictness
-      )
-      validateNoExtraTabularRows(cursor, rowDepth, header)(options.strictness)
-    }
-    runValidations()
-    table
-  }
-
-  private def decodeTabularArrayWithFallback(
-      header: ArrayHeaderInfo,
-      cursor: LineCursor,
-      baseDepth: Int,
-      options: DecodeOptions,
-      primaryOffset: Int,
-      allowFallback: Boolean,
-  ): Vector[JsonValue] = {
-    // When allowFallback is true (tabular-as-first-field of list item per spec §10),
-    // rows may be at baseDepth+1 (pre-v3.0 layout) rather than the declared baseDepth+2.
-    // Detect the actual row depth from the cursor position BEFORE decoding instead of
-    // catching DecodeError and retrying, which would silently swallow unrelated errors.
-    val effectiveOffset =
-      if (!allowFallback) primaryOffset
-      else
-        cursor.peek.map(_.depth) match {
-        case Some(d) if d > baseDepth && d != baseDepth + primaryOffset => d - baseDepth
-        case _                                                          => primaryOffset
-        }
-    decodeTabularArray(header, cursor, baseDepth, options, effectiveOffset)
-  }
+  private def isListItem(content: String): Boolean =
+    content == C.ListItemMarker || content.startsWith(C.ListItemPrefix)
 
   private def decodeListItem(
+      line: ParsedLine,
       cursor: LineCursor,
-      baseDepth: Int,
+      depth: Int,
       options: DecodeOptions,
   ): JsonValue = {
-    val isStrict = options.strictness == Strictness.Strict
-    validateDepth(baseDepth, options)
-    val line = cursor.next().getOrElse(throw new NoSuchElementException("Expected list item"))
-    val content = line.content
-    val emptyObject = JObj(VectorMap.empty)
-    if (content == C.ListItemMarker) emptyObject
-    else {
-      val afterHyphen =
-        if (content.startsWith(C.ListItemPrefix)) content.drop(C.ListItemPrefix.length)
-        else
-          throw DecodeError.Syntax(
-            s"""Expected list item to start with "${C.ListItemPrefix}"""",
-            Some(ErrorLocation(line.lineNumber, 1, line.raw)),
-          )
-
-      if (afterHyphen.trim.isEmpty) emptyObject
-      else {
-        val arrayValue =
-          if (isArrayHeaderAfterHyphen(afterHyphen))
-            parseArrayHeaderLine(afterHyphen, Delimiter.Comma, isStrict).map {
-              case (header, inline) =>
-                decodeArrayFromHeader(
-                  header,
-                  inline,
-                  cursor,
-                  baseDepth,
-                  options,
-                  rowDepthOffset = 2,
-                  allowRowDepthFallback = true,
-                )
-            }
-          else None
-
-        arrayValue
-          .orElse {
-            Option.when(isObjectFirstFieldAfterHyphen(afterHyphen)) {
-              decodeObjectFromListItem(line, cursor, baseDepth, options)
-            }
-          }
-          .getOrElse(parsePrimitiveWithValidation(afterHyphen, options))
+    validateDepth(depth, options)
+    val content = line.content.substring(C.ListItemMarker.length).trim
+    if (content.isEmpty) emptyObject
+    else
+      parseHeader(content, options) match {
+      case Some(header) if header._1.key.isEmpty =>
+        if (header._1.fields.nonEmpty)
+          Scope.reject(line, "A table in a list needs a key")
+        decodeArray(header, cursor, depth, options)
+      case None if isScalar(content) => parsePrimitiveWithValidation(content, options)
+      case _                         =>
+        val first = decodeField(line, content, depth + 1, cursor, options)
+        decodeFields(Scope.at(depth + 1), cursor, options, VectorMap(first))
       }
-    }
   }
 
-  private def decodeObjectFromListItem(
-      firstLine: ParsedLine,
+  private def decodeTable(
+      header: ArrayHeaderInfo,
+      scope: Scope,
       cursor: LineCursor,
-      baseDepth: Int,
       options: DecodeOptions,
-  ): JsonValue = {
-    val isStrict = options.strictness == Strictness.Strict
-    val afterHyphen = firstLine.content.drop(C.ListItemPrefix.length)
-    val KeyValueParse(firstKey, firstValue, followDepth, firstQuoted) =
-      decodeKeyValue(afterHyphen, cursor, baseDepth, options)
-    val storedHeadKey = InternalKeyEncoding.encode(firstKey, firstQuoted)
-    val builder = VectorMap.newBuilder[String, JsonValue]
-    val seenKeys = if (isStrict) new scala.collection.mutable.HashSet[String]() else null
-    if (isStrict) seenKeys += storedHeadKey
-    builder += ((storedHeadKey, firstValue))
-    var continue = true
-
-    while (continue && !cursor.atEnd) {
-      cursor.peek match {
-      case Some(line) if line.depth < followDepth =>
-        continue = false
-      case Some(line)
-          if line.depth == followDepth && !line.content.startsWith(C.ListItemPrefix) =>
-        cursor.advance()
-        val KeyValueParse(k, v, _, quoted) =
-          decodeKeyValue(line.content, cursor, followDepth, options)
-        val storedKey = InternalKeyEncoding.encode(k, quoted)
-        if (isStrict) {
-          if (seenKeys.contains(storedKey))
-            throw DecodeError.Syntax(
-              s"Duplicate key '${if (quoted) "\"" + k + "\"" else k}' in list-item object"
-            )
-          seenKeys += storedKey
+  ): Vector[JsonValue] = {
+    @tailrec
+    def loop(rows: Vector[JsonValue]): Vector[JsonValue] =
+      TabularRows.next(header, scope, rows.length, cursor, options) match {
+      case Some(cells) =>
+        val row = VectorMap.newBuilder[String, JsonValue]
+        header.fields.iterator.zip(cells.iterator).foreach {
+          case (field, cell) => row += field -> mapTokenToPrimitive(cell)
         }
-        builder += ((storedKey, v))
-      case _ =>
-        continue = false
+        loop(rows :+ JObj(row.result()))
+      case None => rows
       }
-    }
 
-    JObj(builder.result())
+    loop(Vector.empty)
   }
 
 }

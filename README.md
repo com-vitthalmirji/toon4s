@@ -208,7 +208,7 @@ Available flags:
 | `--key-folding <off\|safe>`               | Fold single-key object chains into dotted paths (safe mode respects quoting). |
 | `--flatten-depth <n>`                     | Limit folding depth when `--key-folding safe` (default: unlimited).           |
 | `--expand-paths <off\|safe>`              | Decode dotted keys into nested objects (safe mode keeps quoted literals).     |
-| `--strictness <strict\|lenient>`          | Strict enforces spec errors; lenient tolerates recoverable issues.            |
+| `--strictness <strict\|lenient>`          | Strict enforces spec errors; lenient recovers from wrong counts, repeated keys, uneven indentation, blank lines and skipped levels. |
 | `--optimize`                              | Auto-pick delimiter and folding for token savings (implies `--stats`).        |
 | `--stats`                                 | Print input/output token counts and savings to stderr.                        |
 | `--tokenizer <cl100k\|o200k\|p50k\|r50k>` | Select tokenizer for `--stats` (default `cl100k`).                            |
@@ -577,7 +577,7 @@ you will notice (see the [0.4.0 changelog](./CHANGELOG.md#040---2025-12-04)):
 - Length markers: legacy `[#N]` headers are no longer emitted; headers remain `[N]{...}` with delimiter hints (e.g.,
   `[2|]{...}`). Decoders stay lenient toward existing `[#N]` inputs.
 - Row depth: tabular arrays that are the first field in list-item objects now emit rows at depth `+2` (v3 layout).
-  Decoders remain lenient to legacy depths.
+  Decoders expect them there too and reject the old depth `+1`.
 - Path expansion & key folding: available via `--expand-paths safe` and `--key-folding safe`; defaults remain off for
   backward compatibility.
 

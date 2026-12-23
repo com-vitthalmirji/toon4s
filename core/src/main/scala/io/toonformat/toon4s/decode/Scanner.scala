@@ -46,88 +46,56 @@ object Scanner {
   import java.io.BufferedReader
   import java.io.Reader
 
-  def toParsedLines(src: String, indentSize: Int, strict: Boolean): ScanResult = {
-    if (src.trim.isEmpty) ScanResult(Vector.empty, Vector.empty)
-    else {
-      val rawLines = src.split("\n", -1).toVector
-      var i = 0
-      val out = Vector.newBuilder[ParsedLine]
-      val blanks = Vector.newBuilder[BlankLine]
-
-      while (i < rawLines.length) {
-        val raw = rawLines(i)
-        val lineNo = i + 1
-        var indent = 0
-        while (indent < raw.length && raw.charAt(indent) == C.Space) {
-          indent += 1
-        }
-        val content = raw.substring(indent)
-        if (content.trim.isEmpty) {
-          val depth = indent / indentSize
-          blanks += BlankLine(lineNo, indent, depth)
-        } else {
-          val depth = indent / indentSize
-          if (strict) {
-            val ws = raw.takeWhile(ch => ch == C.Space || ch == C.Tab)
-            if (ws.contains(C.Tab)) {
-              throw DecodeError.Syntax(
-                "Tabs are not allowed in indentation in strict mode",
-                Some(ErrorLocation(lineNo, indent + 1, raw)),
-              )
-            }
-            if (indent > 0 && indent % indentSize != 0) {
-              throw DecodeError.Syntax(
-                s"Indentation must be exact multiple of $indentSize, but found $indent spaces",
-                Some(ErrorLocation(lineNo, indent + 1, raw)),
-              )
-            }
-          }
-          out += ParsedLine(raw, depth, indent, content, lineNo)
-        }
-        i += 1
-      }
-
-      ScanResult(out.result(), blanks.result())
-    }
-  }
+  def toParsedLines(src: String, indentSize: Int, strict: Boolean): ScanResult =
+    scan(src.split("\n", -1).iterator, indentSize, strict)
 
   def toParsedLines(reader: Reader, indentSize: Int, strict: Boolean): ScanResult = {
-    val br = new BufferedReader(reader)
-    val out = Vector.newBuilder[ParsedLine]
-    val blanks = Vector.newBuilder[BlankLine]
-    var lineNo = 0
-    var done = false
-    while (!done) {
-      val raw = br.readLine()
-      if (raw == null) done = true
-      else {
-        lineNo += 1
-        var indent = 0
-        while (indent < raw.length && raw.charAt(indent) == C.Space) indent += 1
-        val content = raw.substring(indent)
-        if (content.trim.isEmpty) {
-          val depth = indent / indentSize
-          blanks += BlankLine(lineNo, indent, depth)
-        } else {
-          val depth = indent / indentSize
-          if (strict) {
-            val ws = raw.takeWhile(ch => ch == C.Space || ch == C.Tab)
-            if (ws.contains(C.Tab))
-              throw DecodeError.Syntax(
-                "Tabs are not allowed in indentation in strict mode",
-                Some(ErrorLocation(lineNo, indent + 1, raw)),
-              )
-            if (indent > 0 && indent % indentSize != 0)
-              throw DecodeError.Syntax(
-                s"Indentation must be exact multiple of $indentSize, but found $indent spaces",
-                Some(ErrorLocation(lineNo, indent + 1, raw)),
-              )
-          }
-          out += ParsedLine(raw, depth, indent, content, lineNo)
-        }
-      }
-    }
-    ScanResult(out.result(), blanks.result())
+    val in = new BufferedReader(reader)
+    scan(Iterator.continually(in.readLine()).takeWhile(_ != null), indentSize, strict)
+  }
+
+  private def scan(source: Iterator[String], indentSize: Int, strict: Boolean): ScanResult = {
+    val (blanks, lines) = source.zipWithIndex
+      .map { case (raw, index) => toLine(raw, index + 1, indentSize, strict) }
+      .toVector
+      .partitionMap(identity)
+    ScanResult(lines, blanks)
+  }
+
+  /**
+   * Splits a line into its depth and its content.
+   *
+   * Strict mode allows only whole levels of spaces, even on a line without content. In lenient mode
+   * a tab counts as one level, and spaces that do not fill a level are ignored.
+   */
+  private def toLine(
+      raw: String,
+      lineNumber: Int,
+      indentSize: Int,
+      strict: Boolean,
+  ): Either[BlankLine, ParsedLine] = {
+    val indentation = raw.takeWhile(ch => ch == C.Space || ch == C.Tab)
+    val tabs = indentation.count(_ == C.Tab)
+    val spaces = indentation.length - tabs
+    val content = raw.substring(indentation.length).stripSuffix("\r")
+    val blank = content.trim.isEmpty
+
+    def reject(message: String, column: Int) =
+      throw DecodeError.Syntax(message, Some(ErrorLocation(lineNumber, column, raw)))
+    if (strict && tabs > 0)
+      reject(
+        "Tabs are not allowed in indentation in strict mode",
+        indentation.indexOf(C.Tab.toInt) + 1,
+      )
+    if (strict && !blank && spaces % indentSize != 0)
+      reject(
+        s"Indentation must be exact multiple of $indentSize, but found $spaces spaces",
+        spaces + 1,
+      )
+
+    val depth = tabs + spaces / indentSize
+    if (blank) Left(BlankLine(lineNumber, indentation.length, depth))
+    else Right(ParsedLine(raw, depth, indentation.length, content, lineNumber))
   }
 
 }

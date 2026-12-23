@@ -12,39 +12,8 @@ private[decode] object PathExpander {
   private val IdentifierSegmentPattern = "^[A-Za-z_][A-Za-z0-9_]*$".r
 
   def expand(value: JsonValue, options: DecodeOptions): JsonValue = {
-    if (options.expandPaths != PathExpansion.Safe) stripQuoted(value)
+    if (options.expandPaths != PathExpansion.Safe) value
     else expandValue(value, options.strictness == Strictness.Strict)
-  }
-
-  private def stripQuoted(value: JsonValue): JsonValue = value match {
-  case JObj(fields) =>
-    // Fast path: if no key was quoted and no child changes, the object is already clean, so return
-    // it unchanged instead of rebuilding a new map. Unquoted keys are stored verbatim.
-    var changed = false
-    val it = fields.iterator
-    while (!changed && it.hasNext) {
-      val (k, v) = it.next()
-      if (InternalKeyEncoding.isQuoted(k)) changed = true
-      else if (!(stripQuoted(v) eq v)) changed = true
-    }
-    if (!changed) value
-    else {
-      val cleaned = fields.map {
-        case (k, v) =>
-          val (key, _) = InternalKeyEncoding.decode(k)
-          key -> stripQuoted(v)
-      }
-      JObj(VectorMap.from(cleaned))
-    }
-  case JArray(values) =>
-    var changed = false
-    var i = 0
-    while (!changed && i < values.length) {
-      if (!(stripQuoted(values(i)) eq values(i))) changed = true
-      i += 1
-    }
-    if (!changed) value else JArray(values.map(stripQuoted))
-  case other => other
   }
 
   private def expandValue(value: JsonValue, strict: Boolean): JsonValue = value match {

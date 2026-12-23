@@ -2,8 +2,7 @@
 
 The canonical, language-agnostic specification now lives at
 [toon-format/spec](https://github.com/toon-format/spec). `toon4s` tracks that
-source of truth and targets **TOON v3.3** (2026-05-21), while keeping
-the decoder lenient for legacy v2.x layouts where safe.
+source of truth and targets **TOON v3.3** (2026-05-21).
 
 ## Spec version history
 

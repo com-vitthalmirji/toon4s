@@ -23,9 +23,16 @@ private[decode] object InternalKeyEncoding {
 
   private val Sentinel: Char = ''
 
-  /** Encode a key and its quoting state into a stored key string. */
-  def encode(key: String, quoted: Boolean): String =
-    if (quoted) s"$Sentinel$key" else key
+  /**
+   * Encode a key and its quoting state into a stored key string.
+   *
+   * Only path expansion reads the mark, and it only splits dotted keys. All other keys are stored
+   * as they are, so that `name` and `"name"` count as the same key.
+   */
+  def encode(key: String, quoted: Boolean, expandPaths: PathExpansion): String =
+    if (quoted && expandPaths == PathExpansion.Safe && (key.contains('.') || isQuoted(key)))
+      s"$Sentinel$key"
+    else key
 
   /** Decode a stored key back into its raw value and quoting state. */
   def decode(stored: String): (String, Boolean) =

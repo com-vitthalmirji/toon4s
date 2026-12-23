@@ -116,6 +116,12 @@ lazy val core = (project in file("core"))
     mimaPreviousArtifacts := Set(
       organization.value %% moduleName.value % "0.9.1"
     ),
+    mimaBinaryIssueFilters := Seq(
+      // A private class of the decoder
+      ProblemFilters.exclude[MissingClassProblem](
+        "io.toonformat.toon4s.decode.Decoders$KeyValueParse*"
+      )
+    ),
   )
 
 lazy val cli = (project in file("cli"))

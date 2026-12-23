@@ -59,13 +59,28 @@ object DelimitedValuesParser {
    * // Vector("a", "\"b\\\"c\"", "d") - escaped quote preserved
    *   }}}
    */
-  def parseDelimitedValues(input: String, delim: Delimiter): Vector[String] = {
+  def parseDelimitedValues(input: String, delim: Delimiter): Vector[String] =
+    parseDelimitedValues(input, delim, None)
+
+  /** As above, but fails at the first value over the limit instead of keeping it. */
+  private[decode] def parseDelimitedValues(
+      input: String,
+      delim: Delimiter,
+      maxValues: Option[Int],
+  ): Vector[String] = {
     val out = scala.collection.mutable.ArrayBuffer.empty[String]
     val builder = new StringBuilder
     var i = 0
     var inQuotes = false
     // Track if we're still in leading whitespace to skip it during building
     var leadingWs = true
+
+    def add(value: String): Unit = {
+      maxValues.filter(out.length >= _).foreach { limit =>
+        throw DecodeError.Range(s"Exceeded maximum array length of $limit")
+      }
+      out += value
+    }
 
     while (i < input.length) {
       val ch = input.charAt(i)
@@ -89,7 +104,7 @@ object DelimitedValuesParser {
         while (builder.nonEmpty && Character.isWhitespace(builder.last)) {
           builder.setLength(builder.length - 1)
         }
-        out += builder.result()
+        add(builder.result())
         builder.clear()
         leadingWs = true
         i += 1
@@ -110,7 +125,7 @@ object DelimitedValuesParser {
       while (builder.nonEmpty && Character.isWhitespace(builder.last)) {
         builder.setLength(builder.length - 1)
       }
-      out += builder.result()
+      add(builder.result())
     }
 
     out.toVector
