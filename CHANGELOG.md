@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.9.5] - 2026-12-23
+
+
+### Documentation
+- update CHANGELOG.md for main [skip ci] ([`4043868`](https://github.com/com-vitthalmirji/toon4s/commit/4043868d5189afb7676751d7d0912e23a492c9ff)) by @github-actions[bot]
+- explain idempotency keys for writeToLlmPartitions (#72) ([`abb86e2`](https://github.com/com-vitthalmirji/toon4s/commit/abb86e25749dc0347d3eada4d6cfc8b01df2eb16)) by @kannupriyakalra
+
+
+
+### Tests
+- cover the DataSource V2 write commit failure and abort paths (#73) ([`097aad2`](https://github.com/com-vitthalmirji/toon4s/commit/097aad2c0fbd0ce8e2cceaa59e5c14dab5f4f3e0)) by @kannupriyakalra
+- format ToonDataSourceV2AbortTest ([`d7f653f`](https://github.com/com-vitthalmirji/toon4s/commit/d7f653fbd7453f4ad51fded2037b9d2b8b3af341)) by @kannupriyakalra
+
+
 ## [0.9.4] - 2026-11-04
 
 
