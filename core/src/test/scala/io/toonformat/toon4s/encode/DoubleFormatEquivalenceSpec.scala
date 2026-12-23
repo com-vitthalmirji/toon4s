@@ -6,20 +6,17 @@ import scala.util.Random
 import munit.FunSuite
 
 /**
- * The no-box formatDouble must be byte-identical to the original BigDecimal based formatting for
- * every finite double. The reference is BigDecimal(d).stripTrailingZeros.toPlainString.
+ * The no-box formatDouble must be byte-identical to the BigDecimal based formatting for every
+ * finite double.
  */
 class DoubleFormatEquivalenceSpec extends FunSuite {
 
-  private def oldFormat(d: Double): String = {
-    val s = BigDecimal(d).bigDecimal.stripTrailingZeros.toPlainString
-    if (s == "-0") "0" else s
-  }
+  private def reference(d: Double): String = NumberFormatReference(BigDecimal(d))
 
   private def check(d: Double): Unit =
     assertEquals(
       Primitives.formatDouble(d),
-      oldFormat(d),
+      reference(d),
       s"d=$d bits=${java.lang.Double.doubleToLongBits(d)}",
     )
 
@@ -100,7 +97,7 @@ class DoubleFormatEquivalenceSpec extends FunSuite {
     }
     def runOld(): Long = {
       var acc = 0L; var i = 0
-      while (i < data.length) { acc += oldFormat(data(i)).length; i += 1 }
+      while (i < data.length) { acc += reference(data(i)).length; i += 1 }
       acc
     }
     (1 to 3).foreach(_ => { runNew(); runOld() })

@@ -7,18 +7,17 @@ import io.toonformat.toon4s.JsonValue._
 import munit.FunSuite
 
 /**
- * The integer fast path in normalizeNumber must produce output byte-identical to the original
- * stripTrailingZeros plus toPlainString form, for every numeric value.
+ * normalizeNumber must produce output byte-identical to a reference that builds the plain and the
+ * exponent form and picks one, for every numeric value.
  */
 class NumberNormalizeEquivalenceSpec extends FunSuite {
 
-  private def oldNormalize(n: BigDecimal): String = {
-    val s = n.bigDecimal.stripTrailingZeros.toPlainString
-    if (s == "-0") "0" else s
-  }
-
   private def check(n: BigDecimal): Unit =
-    assertEquals(Primitives.encodePrimitive(JNumber(n), Delimiter.Comma), oldNormalize(n), s"n=$n")
+    assertEquals(
+      Primitives.encodePrimitive(JNumber(n), Delimiter.Comma),
+      NumberFormatReference(n),
+      s"n=$n",
+    )
 
   private val curated = List(
     BigDecimal(0),

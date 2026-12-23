@@ -6,6 +6,7 @@ import scala.util.Try
 
 import io.toonformat.toon4s.JsonValue
 import io.toonformat.toon4s.JsonValue._
+import io.toonformat.toon4s.encode.Primitives
 import io.toonformat.toon4s.spark.error.SparkToonError
 import org.apache.spark.sql.Row
 import org.apache.spark.sql.types._
@@ -501,7 +502,7 @@ object SparkJsonInterop {
     def encode(v: JsonValue): String = v match {
     case JsonValue.JNull          => "null"
     case JsonValue.JBool(b)       => if (b) "true" else "false"
-    case JsonValue.JNumber(n)     => n.bigDecimal.stripTrailingZeros.toPlainString
+    case JsonValue.JNumber(n)     => Primitives.formatBigDecimal(n)
     case JsonValue.JString(s)     => "\"" + escapeString(s) + "\""
     case JsonValue.JArray(values) =>
       values.iterator.map(encode).mkString("[", ",", "]")

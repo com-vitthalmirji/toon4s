@@ -7,6 +7,7 @@ import scala.util.Try
 
 import io.toonformat.toon4s.JsonValue
 import io.toonformat.toon4s.JsonValue._
+import io.toonformat.toon4s.encode.Primitives
 
 final case class JsonParseException(message: String) extends RuntimeException(message)
 
@@ -23,11 +24,9 @@ object SimpleJson {
 
   // Optimized stringify using while loops and builders to avoid intermediate allocations
   def stringify(value: JsonValue): String = value match {
-  case JNull      => "null"
-  case JBool(b)   => if (b) "true" else "false"
-  case JNumber(n) =>
-    val normalized = n.bigDecimal.stripTrailingZeros.toPlainString
-    if (normalized == "-0") "0" else normalized
+  case JNull          => "null"
+  case JBool(b)       => if (b) "true" else "false"
+  case JNumber(n)     => Primitives.formatBigDecimal(n)
   case JString(s)     => quote(s)
   case JArray(values) =>
     // Use StringBuilder with while loop instead of .map().mkString()
