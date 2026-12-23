@@ -78,10 +78,9 @@ object KeyParser {
    *   }}}
    */
   def parseUnquotedKey(content: String, start: Int): (String, Int) = {
-    val end = StringLiteralParser.findUnquotedChar(content.substring(start), C.Colon) + start
-    if (end < start) throw DecodeError.Syntax("Missing colon after key")
-    val key = content.substring(start, end).trim
-    (key, end + 1)
+    val end = StringLiteralParser.findUnquotedChar(content, C.Colon, start)
+    if (end < 0) throw DecodeError.Syntax("Missing colon after key")
+    (Token.trim(content.substring(start, end)), end + 1)
   }
 
   /**
@@ -108,10 +107,11 @@ object KeyParser {
   def parseQuotedKey(content: String, start: Int): (String, Int) = {
     val closing = StringLiteralParser.findClosingQuote(content, start)
     if (closing < 0) throw DecodeError.Syntax("Unterminated quoted key")
-    if (closing + 1 >= content.length || content.charAt(closing + 1) != C.Colon)
+    val colon = Token.skipSpaces(content, closing + 1)
+    if (colon >= content.length || content.charAt(colon) != C.Colon)
       throw DecodeError.Syntax("Missing colon after key")
     val key = StringLiteralParser.unescapeString(content.substring(start + 1, closing))
-    (key, closing + 2)
+    (key, colon + 1)
   }
 
 }

@@ -9,7 +9,7 @@ import Validation._
 import io.toonformat.toon4s.{Constants => C, JsonValue}
 import io.toonformat.toon4s.{DecodeOptions, Delimiter}
 import io.toonformat.toon4s.JsonValue._
-import io.toonformat.toon4s.decode.parsers.DelimitedValuesParser
+import io.toonformat.toon4s.decode.parsers.{DelimitedValuesParser, Token}
 import io.toonformat.toon4s.error.DecodeError
 import io.toonformat.toon4s.internal.{ParsedTabularHeader, TabularLayout}
 
@@ -58,7 +58,7 @@ object Decoders {
       cursor: LineCursor,
       options: DecodeOptions,
   ): JsonValue = {
-    val content = first.content.trim
+    val content = first.content
     parseHeader(content, options) match {
     case Some(header) if header._1.info.key.isEmpty =>
       cursor.advance()
@@ -142,7 +142,7 @@ object Decoders {
       (key, decodeArray(header, cursor, depth, options))
     case None =>
       val (key, valueStart) = parseKeyToken(content, 0)
-      val token = content.substring(valueStart).trim
+      val token = Token.trim(content.substring(valueStart))
       if (token == "[]") (key, JArray(Vector.empty))
       else if (token.nonEmpty) (key, parsePrimitiveWithValidation(token, options))
       else {
@@ -231,7 +231,7 @@ object Decoders {
       options: DecodeOptions,
   ): JsonValue = {
     validateDepth(depth, options)
-    val content = line.content.substring(C.ListItemMarker.length).trim
+    val content = Token.trim(line.content.substring(C.ListItemMarker.length))
     if (content.isEmpty) emptyObject
     else
       parseHeader(content, options) match {

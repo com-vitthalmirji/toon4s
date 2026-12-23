@@ -429,19 +429,23 @@ Quoting vs. unquoted strings (encoder rules):
 | Condition                                   | Needs quotes? | Reason                                               |
 |---------------------------------------------|---------------|------------------------------------------------------|
 | Empty string                                | Yes           | Ambiguous if unquoted.                               |
-| Leading/trailing whitespace                 | Yes           | Preserves spaces.                                    |
+| Leading/trailing space or tab               | Yes           | Spaces around a token are dropped.                   |
 | Contains `:`                                | Yes           | Conflicts with key separators.                       |
 | Contains delimiter (`,`/`\t`/`              | `)            | Yes                                                  | Conflicts with row splitting. |
 | Contains `"` or `\\`                        | Yes           | Must be escaped inside quotes.                       |
 | Contains `[ ] { }`                          | Yes           | Structural tokens.                                   |
-| Contains `\n`, `\r`, `\t`                   | Yes           | Control characters.                                  |
+| Contains a control character (below U+0020) | Yes           | Written as `\n`, `\r`, `\t` or `\uXXXX`.             |
 | Starts with `-` at list depth               | Yes           | Could be parsed as list marker.                      |
 | Boolean/Null literal: `true`/`false`/`null` | Yes           | Avoids primitive coercion.                           |
-| Looks numeric (e.g., `-12`, `1.2e5`, `01`)  | Yes           | Avoids numeric coercion; leading zeros are reserved. |
+| Looks numeric (e.g., `-12`, `+1`, `01`)     | Yes           | Avoids numeric coercion; leading zeros are reserved. |
+| Whole document, starts with U+FEFF          | Yes           | Would be read as a byte-order mark.                  |
+
+All other characters are written as they are, NBSP and emoji included. A string or key with an unpaired surrogate is
+not valid Unicode: `encode` returns an `EncodeError` for it, and `decode` a `DecodeError`.
 
 ```mermaid
 flowchart TD
-    s["string value"] --> check1{empty or trimmed != value?}
+    s["string value"] --> check1{empty, or space / tab at an end?}
     check1 -- yes --> q[quote]
     check1 -- no --> check2{contains colon / delimiter?}
     check2 -- yes --> q

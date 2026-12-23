@@ -140,7 +140,7 @@ toon4s achieves **2x performance** through systematic optimization:
 
 **Hot path optimization**:
 
-- `Character.isWhitespace()` instead of `String.trim()` allocation
+- Tokens are cut out by index, and trimmed of spaces only, as the spec asks
 - Pattern matching for delimiter dispatch
 - Early exit with `iterator.forall` for uniform array detection
 - Hoisted constants outside loops

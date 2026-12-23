@@ -30,15 +30,7 @@ header error: decode/objects-keyed/applies last-write-wins for duplicate entry k
 header error: decode/objects-keyed/accepts entry keys outside the encoder unquoted-key pattern
 header error: decode/objects-keyed/decodes every entry row whatever the declared count in non-strict mode
 header error: decode/objects/materializes __proto__ entry key as an ordinary own key
-syntax error: decode/objects/parses a quoted key followed by spaces before the colon
 header error: decode/objects/parses an empty unquoted key as the empty key
-no error: decode/validation-errors/throws on a tab after a quoted value's closing quote
-wrong value: decode/whitespace/keeps a leading NBSP and a trailing tab in unquoted values
-wrong value: decode/whitespace/preserves NBSP and tab around inline array tokens
-wrong value: decode/whitespace/keeps an NBSP or a tab around a key or field name
-wrong value: decode/whitespace/strips a leading byte-order mark
-wrong value: decode/whitespace/keeps a second carriage return before CRLF as content
-wrong value: decode/whitespace/keeps a byte-order mark after the document start as content
 syntax error: decode/whitespace/removes a byte-order mark before a comment line
 wrong value: encode/arrays-nested/quotes hash-leading string as list item
 wrong value: encode/arrays-primitive/quotes hash-leading string in inline array
@@ -52,8 +44,5 @@ wrong value: encode/objects-keyed/quotes entry keys per key encoding
 wrong value: encode/objects-keyed/quotes entry-row cells containing the active delimiter
 wrong value: encode/objects-keyed/emits a keyed header on the hyphen line when it is the first field of a list item
 wrong value: encode/objects/quotes hash-leading string in object field value
-wrong value: encode/primitives/escapes U+0004, U+0008, and U+000C via \uXXXX and keeps DEL, U+0085, and U+2028 literal in quoted strings
-wrong value: encode/primitives/quotes leading-plus numeric-like string
 wrong value: encode/primitives/quotes string starting with hash
-wrong value: encode/primitives/quotes a root string starting with U+FEFF
 wrong value: encode/primitives/quotes a delimiter, colon, hyphen, or number sign that a combining mark follows

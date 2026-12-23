@@ -38,7 +38,7 @@ object StringLiteralParser {
    * Parse a string literal, handling both quoted and unquoted strings.
    *
    * Quoted strings must start and end with `"` and may contain escape sequences. Unquoted strings
-   * are returned as-is after trimming.
+   * are returned as-is, without the spaces around them.
    *
    * @param token
    *   The token to parse
@@ -55,7 +55,7 @@ object StringLiteralParser {
    *   }}}
    */
   def parseStringLiteral(token: String): String = {
-    val trimmed = token.trim
+    val trimmed = Token.trim(token)
     if (trimmed.isEmpty || trimmed.charAt(0) != '"') return trimmed
 
     // Single pass: find closing quote AND unescape
@@ -220,24 +220,12 @@ object StringLiteralParser {
    * findUnquotedChar("\"key\": value", ':')    // 5 (colon after quote)
    *   }}}
    */
-  def findUnquotedChar(content: String, target: Char): Int = {
-    var inQuotes = false
-    var i = 0
-    var result = -1
-    while (i < content.length && result == -1) {
-      val ch = content.charAt(i)
-      if (ch == '\\' && inQuotes && i + 1 < content.length) i += 2
-      else if (ch == '"') {
-        inQuotes = !inQuotes
-        i += 1
-      } else if (ch == target && !inQuotes) {
-        result = i
-      } else {
-        i += 1
-      }
-    }
-    result
-  }
+  def findUnquotedChar(content: String, target: Char): Int =
+    findUnquotedChar(content, target, 0)
+
+  /** As above, from an index that is outside quotes. */
+  private[decode] def findUnquotedChar(content: String, target: Char, from: Int): Int =
+    findFirstUnquoted(content, target, target, from)
 
   /**
    * Find the first of two characters outside quotes.
@@ -245,7 +233,12 @@ object StringLiteralParser {
    * @return
    *   Index of the first occurrence of either character, or -1 if there is none
    */
-  private[decode] def findFirstUnquoted(content: String, a: Char, b: Char): Int = {
+  private[decode] def findFirstUnquoted(
+      content: String,
+      a: Char,
+      b: Char,
+      from: Int = 0,
+  ): Int = {
     @tailrec
     def loop(i: Int, quoted: Boolean): Int =
       if (i >= content.length) -1
@@ -256,7 +249,7 @@ object StringLiteralParser {
         else if (ch == a || ch == b) i
         else loop(i + 1, quoted)
       }
-    loop(0, quoted = false)
+    loop(from, quoted = false)
   }
 
 }
