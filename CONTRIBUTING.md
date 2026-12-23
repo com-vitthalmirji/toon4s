@@ -39,8 +39,9 @@ sbt scalafmtCheckAll +test          # +test covers both Scala 2.13 and 3.3
 
 `sbt "core/testOnly *.ConformanceSuite"` runs only the 3.3 suite, and `*.Toon44ConformanceSuite` only the 4.4 one.
 
-`conformance-4.4-pending.txt` lists the 4.4 cases that toon4s doesn't support yet. They are expected to fail, so when a
-change makes one pass, the suite fails until you remove its line.
+`conformance-4.4-pending.txt` lists the 4.4 cases that toon4s doesn't support yet, each with the way it fails:
+`wrong value`, `no error` (an invalid document is accepted), `error` or `exception`. When a change makes a case pass, or
+fail in another way, the suite fails until you update its line.
 
 Do not edit a fixture by hand: if behaviour should change, the change belongs in the spec first. To move to a newer spec
 revision, copy its `tests/fixtures/{encode,decode}` directories over ours, update the commit of that suite in

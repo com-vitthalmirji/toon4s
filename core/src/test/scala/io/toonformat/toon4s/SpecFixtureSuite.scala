@@ -3,7 +3,7 @@ package io.toonformat.toon4s
 import java.nio.file.{Files, Path, Paths}
 
 import scala.jdk.CollectionConverters._
-import scala.util.Using
+import scala.util.{Try, Using}
 
 import io.toonformat.toon4s.{
   DecodeOptions,
@@ -16,7 +16,7 @@ import io.toonformat.toon4s.{
 import io.toonformat.toon4s.JsonValue
 import io.toonformat.toon4s.JsonValue._
 import io.toonformat.toon4s.json.SimpleJson
-import munit.{FunSuite, TestOptions}
+import munit.FunSuite
 
 /**
  * Runs the JSON fixtures of one TOON spec version.
@@ -24,10 +24,10 @@ import munit.{FunSuite, TestOptions}
  * @param resource
  *   Resource directory with the spec's `decode` and `encode` fixtures, copied unchanged
  * @param pending
- *   Cases toon4s does not support yet, as `decode/<file>/<name>`. They must fail: a case that
- *   starts to pass fails the suite until it is taken off the list.
+ *   Cases toon4s does not support yet, as `decode/<file>/<name>`, with the way they fail. A case
+ *   that starts to pass, or to fail in another way, fails the suite until the list is updated.
  */
-abstract class SpecFixtureSuite(resource: String, pending: Set[String] = Set.empty)
+abstract class SpecFixtureSuite(resource: String, pending: Map[String, FailureKind] = Map.empty)
     extends FunSuite {
 
   private val decodeFixtures = loadDecodeFixtures(resourcePath(s"$resource/decode"))
@@ -41,51 +41,42 @@ abstract class SpecFixtureSuite(resource: String, pending: Set[String] = Set.emp
     decodeFixtures.flatMap { case (file, cases) => cases.map(c => s"decode/$file/${c.name}") } ++
       encodeFixtures.flatMap { case (file, cases) => cases.map(c => s"encode/$file/${c.name}") }
 
-  private def options(name: String): TestOptions =
-    if (pending(name)) name.fail else name
-
-  decodeFixtures.foreach {
-    case (fileBase, cases) =>
-      cases.foreach {
-        testCase =>
-          val displayName = s"decode/$fileBase/${testCase.name}"
-          test(options(displayName)) {
-            val result = Toon.decode(testCase.input, testCase.options)
-            if (testCase.shouldError) assert(result.isLeft, s"Expected failure for $displayName")
-            else {
-              val expected =
-                testCase.expected.getOrElse(fail(s"Missing expected value for $displayName"))
-              result match {
-              case Right(actual) => assertEquals(actual, expected)
-              case Left(err)     => fail(s"Unexpected decode failure: ${err.message}")
-              }
-            }
-          }
-      }
+  for {
+    (file, cases) <- decodeFixtures
+    testCase <- cases
+    name = s"decode/$file/${testCase.name}"
+  } test(name) {
+    val result = Try(Toon.decode(testCase.input, testCase.options))
+    assertOutcome(name, FixtureFailure.ofDecode(result, testCase.expected), pending.get(name))
   }
 
-  encodeFixtures.foreach {
-    case (fileBase, cases) =>
-      cases.foreach {
-        testCase =>
-          val displayName = s"encode/$fileBase/${testCase.name}"
-          test(options(displayName)) {
-            val scalaValue = SimpleJson.toScala(testCase.input)
-            Toon
-              .encode(scalaValue, testCase.options)
-              .fold(
-                err => fail(s"Unexpected encode failure: ${err.message}"),
-                actual => assertEquals(actual, testCase.expected),
-              )
-          }
-      }
+  for {
+    (file, cases) <- encodeFixtures
+    testCase <- cases
+    name = s"encode/$file/${testCase.name}"
+  } test(name) {
+    val result = Try(Toon.encode(SimpleJson.toScala(testCase.input), testCase.options))
+    assertOutcome(name, FixtureFailure.ofEncode(result, testCase.expected), pending.get(name))
   }
 
+  protected def assertOutcome(
+      name: String,
+      failure: Option[FixtureFailure],
+      pending: Option[FailureKind],
+  ): Unit = (failure, pending) match {
+  case (None, None)         => ()
+  case (None, Some(_))      => fail(s"$name passes now, take it off the pending list")
+  case (Some(actual), None) => fail(s"$name: ${actual.detail}")
+  case (Some(actual), Some(kind)) if actual.kind == kind => ()
+  case (Some(actual), Some(kind))                        =>
+    fail(s"$name is pending as '${kind.label}', but it is '${actual.kind.label}': ${actual.detail}")
+  }
+
+  /** Without an `expected` value the input has to be rejected. */
   private case class DecodeCase(
       name: String,
       input: String,
       expected: Option[JsonValue],
-      shouldError: Boolean,
       options: DecodeOptions,
   )
 
@@ -106,10 +97,11 @@ abstract class SpecFixtureSuite(resource: String, pending: Set[String] = Set.emp
             val obj = asObject(testValue, s"test entry in ${path.getFileName}")
             val name = asString(obj.get("name"), "name")
             val input = asString(obj.get("input"), "input")
-            val expectedOpt = obj.get("expected").map(identity)
             val shouldError = obj.get("shouldError").exists(asBoolean(_, "shouldError"))
+            val expected = if (shouldError) None else obj.get("expected")
+            if (!shouldError && expected.isEmpty) fail(s"Missing expected value for $name")
             val options = obj.get("options").map(parseDecodeOptions).getOrElse(DecodeOptions())
-            DecodeCase(name, input, expectedOpt, shouldError, options)
+            DecodeCase(name, input, expected, options)
         }
         path.getFileName.toString.stripSuffix(".json") -> cases
     }
@@ -228,8 +220,8 @@ abstract class SpecFixtureSuite(resource: String, pending: Set[String] = Set.emp
   }
 
   private def asInt(value: JsonValue, context: String): Int = value match {
-  case JNumber(n) => n.toInt
-  case other      => fail(s"Expected number for $context but found $other")
+  case JNumber(n) if n.isValidInt => n.toInt
+  case other                      => fail(s"Expected an Int for $context but found $other")
   }
 
   private def resourcePath(name: String): Path = {
