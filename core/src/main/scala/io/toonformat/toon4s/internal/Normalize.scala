@@ -48,8 +48,6 @@ private[toon4s] object Normalize {
     iteratorToJArray(array.iterator)
   case temporal: TemporalAccessor =>
     JString(formatTemporal(temporal))
-  case date: java.util.Date =>
-    JString(date.toInstant.toString)
   case it: Iterable[_] =>
     iteratorToJArray(it.iterator)
   case p: Product =>
