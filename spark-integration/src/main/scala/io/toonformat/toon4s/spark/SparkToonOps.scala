@@ -379,6 +379,10 @@ object SparkToonOps {
    * Decode TOON Dataset back to DataFrame using partition-level Spark execution.
    *
    * This path avoids driver-side row decoding and scales for large TOON payloads.
+   *
+   * Each document holds its rows as a root array of objects, or as the only array of objects inside
+   * nested objects, as `toToon` writes them under its key. An empty array has no rows. A document
+   * with no such array, or with several, fails the Spark action that reads it.
    */
   def fromToonDataset(
       toonDocuments: Dataset[String],
@@ -387,9 +391,9 @@ object SparkToonOps {
   ): Either[SparkToonError, DataFrame] = {
     val decodedJsonRows = toonDocuments.mapPartitions { chunks =>
       chunks.flatMap { chunk =>
-        decodeSafe(chunk, options) match {
-        case Right(value) =>
-          extractRowsFromValue(value).iterator.map(encodeAsJson)
+        decodeSafe(chunk, options).flatMap(extractRows) match {
+        case Right(rows) =>
+          rows.iterator.map(encodeAsJson)
         case Left(err) =>
           throw new SparkToonEncodingException(err)
         }
@@ -920,30 +924,33 @@ object SparkToonOps {
   }
 
   /**
-   * Extract rows from decoded JsonValues.
-   *
-   * Handles both wrapped (JObj with key) and unwrapped (direct JArray) formats.
+   * The rows of one decoded document: a root array of objects, or the only array of objects inside
+   * nested objects. Anything else is an error, since reading it as no rows, or as the first of
+   * several arrays, would lose data without a sign.
    */
-  private def extractRowsFromValue(value: JsonValue): Vector[JsonValue] = {
-    def findRowArray(value: JsonValue): Option[Vector[JsonValue]] = value match {
-    // Direct array of row objects
-    case JArray(rows) if rows.forall {
-          case JObj(_) => true
-          case _       => false
-        } =>
-      Some(rows)
+  private def extractRows(value: JsonValue): Either[SparkToonError, Vector[JsonValue]] = {
+    def rowArrays(value: JsonValue, path: Vector[String]): Vector[(String, Vector[JsonValue])] =
+      value match {
+      case JArray(rows) if rows.forall {
+            case JObj(_) => true
+            case _       => false
+          } =>
+        Vector(path.mkString(".") -> rows)
+      case JObj(fields) =>
+        fields.iterator.flatMap { case (key, field) => rowArrays(field, path :+ key) }.toVector
+      case _ => Vector.empty
+      }
 
-    // Object wrapper – search values recursively
-    case JObj(fields) =>
-      fields.valuesIterator
-        .map(findRowArray)
-        .collectFirst { case Some(rows) => rows }
-
-    // Other JSON shapes are ignored
-    case _ => None
+    rowArrays(value, Vector.empty) match {
+    case Vector((_, rows)) => Right(rows)
+    case Vector()          =>
+      Left(SparkToonError.ConversionError("TOON document has no array of row objects"))
+    case several =>
+      val paths = several.map(_._1).mkString(", ")
+      Left(SparkToonError.ConversionError(
+        s"TOON document has more than one array that could hold the rows: $paths"
+      ))
     }
-
-    findRowArray(value).getOrElse(Vector.empty)
   }
 
   /** Encode a JsonValue as a minimal JSON string (used in decode path). */
