@@ -288,7 +288,8 @@ class CanonicalNumberSpec extends FunSuite {
   }
 
   private def encoded(n: BigDecimal): String =
-    Toon.encode(JObj(VectorMap("n" -> JNumber(n)))).fold(throw _, _.stripPrefix("n: "))
+    Toon.encode(JObj(VectorMap("n" -> JNumber(n))))
+      .fold(err => fail(s"encode failed for n=$n: ${err.message}"), _.stripPrefix("n: "))
 
   // Spec section 2: plain decimal is required for zero and for 1e-6 <= |n| < 1e21
   test("the range where the spec requires plain decimal has no exponent") {
