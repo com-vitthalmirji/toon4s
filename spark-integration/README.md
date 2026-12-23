@@ -111,7 +111,8 @@ See `spark-integration/docs/COMPATIBILITY_MATRIX.md` for full policy and notes.
   - `Dataset[T].toToon(options: ToonSparkOptions)`
   - `Dataset[T].toonMetrics(options: ToonSparkOptions)`
 - Data source API:
-  - `format("toon")` reads one TOON document per row using a single `toon` string column.
+  - `format("toon")` reads one TOON document per row using a single `toon` string column. A file that is not valid UTF-8
+    fails the read, with its path in the message.
   - `maxRowsPerFile` controls write-side chunking per task output file.
 - SQL extension API:
   - `io.toonformat.toon4s.spark.extensions.ToonSparkSessionExtensions` auto-registers TOON UDFs.
