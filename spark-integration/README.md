@@ -430,7 +430,7 @@ val metrics = df.writeToLlmPartitions(
 `writeToLlmPartitions` performs encode and send inside executor tasks.
 Use `LlmPartitionSink` with llm4s clients for production pipelines.
 
-#### Idempotency keys: retrying without sending a chunk twice
+#### Idempotency keys: reducing duplicate sends
 
 Spark retries work: a failed send is retried inside the task (`LlmPartitionWriteOptions.maxRetries`), and a
 failed task or stage is run again on an executor. Without protection, a retry can send a chunk the LLM has
@@ -444,10 +444,13 @@ toon4s:events:p3:c0:h9f2c...
 ```
 
 Before sending a chunk, the writer asks the `IdempotencyStore` whether its key was already sent. If it was,
-the chunk is skipped and counted in `duplicateChunks`. After the LLM answers, the key is recorded. A rerun of
-the same data produces the same keys, so chunks that already went out are skipped instead of resent. The key
-is also sent to the LLM as the first line of the prompt (`idempotency_key=...`), so the receiving side can
-deduplicate too.
+the chunk is skipped and counted in `duplicateChunks`. After the LLM answers, the key is recorded. A rerun
+with the same keys skips chunks whose sends were recorded. The first line of the prompt
+(`idempotency_key=...`) is plain text and does not activate provider deduplication.
+
+A shared store gives best-effort deduplication. Concurrent attempts can both check the key before either
+records it. A timeout or crash after the provider accepts a request can also leave the key unrecorded.
+If duplicate calls are unacceptable, use a receiver that enforces idempotency for the request key.
 
 Which store to use:
 
@@ -505,8 +508,8 @@ Things to know:
 
 - **Keep the input order stable.** The key contains the partition id, the chunk position and a hash of the
   chunk. If a rerun sees the rows in a different order or partitioning, the chunks differ, the keys differ, and
-  the chunks are sent again. Sort within partitions, or read from a stable snapshot, if exact deduplication
-  matters.
+  the chunks are sent again. Use a stable input snapshot, stable partition assignment, and a deterministic
+  order within each partition with tie breakers.
 - **Pick `idempotencyPrefix` per logical run.** Keys are only compared within one prefix and `key`. Use a run
   or date identifier, as above, when the same data is meant to be sent again on another day.
 - **A send that reached the LLM but could not be recorded** is not retried. Retrying would resend it. Instead
