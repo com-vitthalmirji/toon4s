@@ -3,7 +3,6 @@ package internal
 
 import java.time.format.DateTimeFormatter
 
-import scala.collection.immutable.VectorMap
 import scala.jdk.CollectionConverters._
 
 import io.toonformat.toon4s.JsonValue._
@@ -17,20 +16,13 @@ private[toon4s] object JavaNormalize {
 
   def toJson(value: Any)(
       recur: Any => JsonValue,
-      stringifyKey: Any => String,
+      entriesToJObj: (() => Iterator[(Any, Any)]) => JsonValue,
       bigIntToJson: BigInt => JsonValue,
   ): Option[JsonValue] = value match {
   case m: java.util.Map[_, _] =>
-    val iter = m.entrySet.iterator
-    if (!iter.hasNext) Some(JObj(VectorMap.empty))
-    else {
-      val builder = VectorMap.newBuilder[String, JsonValue]
-      while (iter.hasNext) {
-        val entry = iter.next()
-        builder.addOne(stringifyKey(entry.getKey), recur(entry.getValue))
-      }
-      Some(JObj(builder.result()))
-    }
+    Some(entriesToJObj(() =>
+      m.entrySet.iterator.asScala.map(entry => (entry.getKey, entry.getValue))
+    ))
   case it: java.lang.Iterable[_] =>
     val iter = it.iterator.asScala
     if (!iter.hasNext) Some(JArray(Vector.empty))
