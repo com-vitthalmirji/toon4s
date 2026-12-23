@@ -1,0 +1,2 @@
+# Spec fixtures are compared byte for byte, so git must not change their line endings
+core/src/test/resources/conformance*/** -text
