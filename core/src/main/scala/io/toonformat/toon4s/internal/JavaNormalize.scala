@@ -1,6 +1,8 @@
 package io.toonformat.toon4s
 package internal
 
+import java.time.format.DateTimeFormatter
+
 import scala.collection.immutable.VectorMap
 import scala.jdk.CollectionConverters._
 
@@ -45,6 +47,16 @@ private[toon4s] object JavaNormalize {
     Some(bigIntToJson(BigInt(bi)))
   case opt: java.util.Optional[_] =>
     Some(if (opt.isPresent) recur(opt.get) else JNull)
+  // A SQL date has no time and a SQL time has no date: toInstant throws on both.
+  case date: java.sql.Date =>
+    Some(JString(date.toLocalDate.toString))
+  case time: java.sql.Time =>
+    // toLocalTime drops the milliseconds
+    val millis = Math.floorMod(time.getTime, 1000L)
+    val local = time.toLocalTime.plusNanos(millis * 1000000L)
+    Some(JString(DateTimeFormatter.ISO_LOCAL_TIME.format(local)))
+  case date: java.util.Date =>
+    Some(JString(date.toInstant.toString))
   case _ =>
     None
   }
