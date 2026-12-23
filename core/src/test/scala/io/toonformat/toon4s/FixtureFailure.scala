@@ -1,5 +1,6 @@
 package io.toonformat.toon4s
 
+import scala.annotation.tailrec
 import scala.util.{Failure, Success, Try}
 
 import io.toonformat.toon4s.JsonValue._
@@ -15,12 +16,41 @@ object FailureKind {
   /** An invalid document is accepted. */
   case object NoError extends FailureKind("no error")
 
-  case object Rejected extends FailureKind("error")
+  case object SyntaxError extends FailureKind("syntax error")
+
+  case object RangeError extends FailureKind("range error")
+
+  case object HeaderError extends FailureKind("header error")
+
+  case object MappingError extends FailureKind("mapping error")
+
+  /**
+   * `Toon.encode` returns an `EncodeError`. This can be a crash too: it wraps every exception in
+   * `EncodeError.Normalization`, so the two look the same from outside.
+   */
+  case object EncodeFailure extends FailureKind("encode error")
 
   /** An exception, thrown or wrapped in `DecodeError.Unexpected`. */
   case object Crashed extends FailureKind("exception")
 
-  private val byLabel = List(WrongValue, NoError, Rejected, Crashed).map(k => k.label -> k).toMap
+  private val byLabel = List(
+    WrongValue,
+    NoError,
+    SyntaxError,
+    RangeError,
+    HeaderError,
+    MappingError,
+    EncodeFailure,
+    Crashed,
+  ).map(kind => kind.label -> kind).toMap
+
+  def of(error: DecodeError): FailureKind = error match {
+  case _: DecodeError.Syntax        => SyntaxError
+  case _: DecodeError.Range         => RangeError
+  case _: DecodeError.InvalidHeader => HeaderError
+  case _: DecodeError.Mapping       => MappingError
+  case _: DecodeError.Unexpected    => Crashed
+  }
 
   /** Reads lines like `no error: decode/<file>/<name>`. */
   def parsePending(lines: Seq[String]): Map[String, FailureKind] = {
@@ -50,43 +80,41 @@ object FixtureFailure {
       result: Try[Either[DecodeError, JsonValue]],
       expected: Option[JsonValue],
   ): Option[FixtureFailure] = (result, expected) match {
-  case (Failure(ex), _)                                => crashed(ex)
-  case (Success(Left(err: DecodeError.Unexpected)), _) => crashed(err)
-  case (Success(Left(_)), None)                        => None
-  case (Success(Left(err)), Some(_))                   => rejected(err)
-  case (Success(Right(actual)), None)                  =>
+  case (Failure(ex), _) => Some(FixtureFailure(FailureKind.Crashed, ex.toString))
+  case (Success(Left(err)), None) if FailureKind.of(err) != FailureKind.Crashed => None
+  case (Success(Left(err)), _)        => Some(FixtureFailure(FailureKind.of(err), err.toString))
+  case (Success(Right(actual)), None) =>
     Some(FixtureFailure(FailureKind.NoError, s"expected an error, but got $actual"))
   case (Success(Right(actual)), Some(value)) =>
-    if (sameInOrder(actual, value)) None else wrongValue(actual, value)
+    if (sameInOrder(actual, value)) None else wrongValue(actual.toString, value.toString)
   }
 
   def ofEncode(
       result: Try[Either[EncodeError, String]],
       expected: String,
   ): Option[FixtureFailure] = result match {
-  case Failure(ex)                => crashed(ex)
-  case Success(Left(err))         => rejected(err)
+  case Failure(ex)                => Some(FixtureFailure(FailureKind.Crashed, ex.toString))
+  case Success(Left(err))         => Some(FixtureFailure(FailureKind.EncodeFailure, err.toString))
   case Success(Right(`expected`)) => None
   case Success(Right(actual))     => wrongValue(actual, expected)
   }
 
   /** `JObj` compares its fields as a map, but in TOON their order counts (4.4, section 2). */
-  def sameInOrder(a: JsonValue, b: JsonValue): Boolean = (a, b) match {
-  case (JObj(x), JObj(y)) =>
-    x.toVector.corresponds(y.toVector) {
-      case ((k1, v1), (k2, v2)) => k1 == k2 && sameInOrder(v1, v2)
+  def sameInOrder(a: JsonValue, b: JsonValue): Boolean = {
+    @tailrec
+    def same(rest: List[(JsonValue, JsonValue)]): Boolean = rest match {
+    case Nil                          => true
+    case (JObj(x), JObj(y)) :: others =>
+      x.keysIterator.sameElements(y.keysIterator) &&
+      same(x.valuesIterator.zip(y.valuesIterator) ++: others)
+    case (JArray(x), JArray(y)) :: others =>
+      x.size == y.size && same(x.iterator.zip(y.iterator) ++: others)
+    case (x, y) :: others => x == y && same(others)
     }
-  case (JArray(x), JArray(y)) => x.corresponds(y)(sameInOrder)
-  case _                      => a == b
+    same(List(a -> b))
   }
 
-  private def wrongValue(actual: Any, expected: Any): Option[FixtureFailure] =
+  private def wrongValue(actual: String, expected: String): Option[FixtureFailure] =
     Some(FixtureFailure(FailureKind.WrongValue, s"expected\n$expected\nbut got\n$actual"))
-
-  private def rejected(err: Throwable): Option[FixtureFailure] =
-    Some(FixtureFailure(FailureKind.Rejected, err.getMessage))
-
-  private def crashed(err: Throwable): Option[FixtureFailure] =
-    Some(FixtureFailure(FailureKind.Crashed, err.toString))
 
 }
