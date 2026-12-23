@@ -196,6 +196,8 @@ toon4s-cli --decode data.toon --strictness lenient -o roundtrip.json
 cat data.json | toon4s-cli --encode -
 ```
 
+Input has to be UTF-8. Other bytes are an error, from a file and from standard input.
+
 Available flags:
 
 | Flag                                      | Description                                                                   |
