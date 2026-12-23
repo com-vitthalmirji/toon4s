@@ -29,7 +29,8 @@ class QuotingScanEquivalenceSpec extends FunSuite {
         !" \t".contains(v.charAt(v.length - 1)) &&
         !v.contains(':') &&
         !v.contains(delim.char) &&
-        !v.startsWith("-")
+        !v.startsWith("-") &&
+        !v.startsWith("#")
     basic &&
     !refBooleanOrNull(v) &&
     !refNumericLike(v) &&
@@ -74,6 +75,9 @@ class QuotingScanEquivalenceSpec extends FunSuite {
     "+5",
     "+5.0e-1",
     "+",
+    "#",
+    "#a",
+    "a#",
     "+-5",
     "\u00a0a",
     "a\u2003",
@@ -94,7 +98,7 @@ class QuotingScanEquivalenceSpec extends FunSuite {
   private val delimiters = List(Delimiter.Comma, Delimiter.Tab, Delimiter.Pipe)
 
   private val alphabet =
-    ("abcXYZ012._-+eE. \t:,|[]{}\"\\" + "\n").toCharArray
+    ("abcXYZ012._-+#eE. \t:,|[]{}\"\\" + "\n").toCharArray
 
   private def randomStrings(seed: Long, count: Int): Seq[String] = {
     val rnd = new Random(seed)
