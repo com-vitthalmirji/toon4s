@@ -13,8 +13,6 @@ import org.apache.spark.sql.catalyst.InternalRow
 import org.apache.spark.sql.types.{IntegerType, StructField, StructType}
 import org.apache.spark.util.SerializableConfiguration
 
-// The failure side of format("toon") writes: when the job commit fails, the write fails and no
-// partial output or staging files are left behind; an aborted job or task removes only its own files.
 class ToonDataSourceV2AbortTest extends SparkTestSuite {
 
   private val isWindows = System.getProperty("os.name", "").toLowerCase.contains("win")
@@ -34,7 +32,7 @@ class ToonDataSourceV2AbortTest extends SparkTestSuite {
   private def withTempDir[A](prefix: String)(f: JPath => A): A =
     Using.resource(TempDirectory(Files.createTempDirectory(prefix).toFile))(d => f(d.file.toPath))
 
-  test("format(toon): a failed job commit fails the write and leaves no part or staging files") {
+  test("format(toon): failure on the first commit rename leaves no part or staging files") {
     assume(!isWindows, "TOON datasource write tests need winutils on Windows CI")
     withTempDir("toon-ds-v2-abort") { dir =>
       val output = dir.resolve("output")
