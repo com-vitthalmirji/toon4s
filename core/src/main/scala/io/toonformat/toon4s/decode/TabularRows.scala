@@ -54,7 +54,7 @@ private[decode] object TabularRows {
     if (colonIdx < 0)
       Scope.reject(line, "Expected an entry row with ':' in keyed tabular object")
     val rawKey = trimAsciiSpaces(line.content.substring(0, colonIdx))
-    val entryKey = StringLiteralParser.parseStringLiteral(rawKey)
+    val entryKey = parseEntryKey(rawKey, line)
     val cellsText = trimAsciiSpaces(line.content.substring(colonIdx + 1))
     val values =
       if (cellsText.isEmpty) Vector.empty
@@ -67,6 +67,14 @@ private[decode] object TabularRows {
       )
     (entryKey, values)
   }
+
+  private def parseEntryKey(rawKey: String, line: ParsedLine): String =
+    if (rawKey.startsWith("\"")) {
+      val closing = StringLiteralParser.findClosingQuote(rawKey, 0)
+      if (closing < 0 || closing != rawKey.length - 1)
+        Scope.reject(line, "Malformed quoted entry key in keyed tabular object")
+      StringLiteralParser.unescapeString(rawKey.substring(1, closing))
+    } else rawKey
 
   private def trimAsciiSpaces(s: String): String = {
     var start = 0

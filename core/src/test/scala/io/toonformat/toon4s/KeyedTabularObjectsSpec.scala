@@ -45,7 +45,8 @@ class KeyedTabularObjectsSpec extends ScalaCheckSuite {
     val genCase = for {
       delim <- genDelim
       entryCount <- Gen.choose(2, 5)
-      keys <- Gen.containerOfN[Vector, String](entryCount * 2, genKey).map(_.distinct.take(entryCount))
+      keys <-
+        Gen.containerOfN[Vector, String](entryCount * 2, genKey).map(_.distinct.take(entryCount))
       if keys.size >= 2
       entries <- Gen.sequence[Vector[(String, JObj)], (String, JObj)](
         keys.map { entryKey =>
@@ -222,7 +223,8 @@ class KeyedTabularObjectsSpec extends ScalaCheckSuite {
         )
       )
     )
-    val foldedOut = Toon.encode(foldingDoc, EncodeOptions(keyFolding = KeyFolding.Safe)).toOption.get
+    val foldedOut =
+      Toon.encode(foldingDoc, EncodeOptions(keyFolding = KeyFolding.Safe)).toOption.get
     assertEquals(foldedOut, "env[2:]{host}:\n  dev: d.local\n  prod: p.local")
   }
 
@@ -300,11 +302,20 @@ class KeyedTabularObjectsSpec extends ScalaCheckSuite {
       "items[1]:\n  - [1:]{v}:\n      a: 1",
     )
 
-    badInputs.foreach { bad =>
-      assertDecodeFails(bad, strictOpts)
+    badInputs.foreach(bad => assertDecodeFails(bad, strictOpts))
+
+    val lenientRejected = List(
+      "users[1|:]{age}:\n  alice: 30",
+      "m[2:,]{v}:\n  a: 1",
+      "users[1:]extra{age}:\n  alice: 30",
+    )
+    lenientRejected.foreach { bad =>
+      assert(assertDecodeFails(bad, strictOpts).isInstanceOf[DecodeError.InvalidHeader])
+      assert(assertDecodeFails(bad, lenientOpts).isInstanceOf[DecodeError.InvalidHeader])
     }
 
-    // Streaming helpers skip valid keyed tabular objects rather than misreading them as tabular arrays
+    // Streaming helpers skip valid keyed tabular objects rather than misreading them as tabular
+    // arrays
     val mixed =
       """servers[2:]{host,port}:
         |  alpha: a,8080
@@ -317,6 +328,28 @@ class KeyedTabularObjectsSpec extends ScalaCheckSuite {
     }
     assertEquals(res, Right(()))
     assertEquals(seen.toList, List((Some("users"), Vector("1", "Ada"))))
+  }
+
+  test("preserves unquoted tab in entry key and rejects trailing tab after quoted key") {
+    val unquotedTab = "users[1:]{age}:\n  alice\t: 30"
+    val expectedTab = JObj(
+      VectorMap("users" -> JObj(VectorMap("alice\t" -> JObj(VectorMap("age" -> JNumber(30))))))
+    )
+    assertEquals(decodeOk(unquotedTab, strictOpts), expectedTab)
+    assertEquals(ImmutableDecoders.decode(unquotedTab, strictOpts), expectedTab)
+
+    val quotedTrailingTab = "users[1:]{age}:\n  \"alice\"\t: 30"
+    assert(assertDecodeFails(quotedTrailingTab, strictOpts).isInstanceOf[DecodeError.Syntax])
+    val _ = intercept[DecodeError.Syntax](ImmutableDecoders.decode(quotedTrailingTab, strictOpts))
+  }
+
+  test("immutable decoder enforces declared row depth strictly and recovers in lenient mode") {
+    val overIndented = "users[1:]{age}:\n    alice: 30"
+    val _ = intercept[DecodeError.Syntax](ImmutableDecoders.decode(overIndented, strictOpts))
+    assertEquals(
+      ImmutableDecoders.decode(overIndented, lenientOpts),
+      JObj(VectorMap("users" -> JObj(VectorMap("alice" -> JObj(VectorMap("age" -> JNumber(30))))))),
+    )
   }
 
 }

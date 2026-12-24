@@ -113,38 +113,35 @@ object ArrayHeaderParser {
       val close = content.indexOf(C.CloseBracket.toInt, open)
       if (close < 0) malformed("The bracket segment is not closed")
       val segment = content.substring(open + 1, close)
-      val bracket = readBracketSegment(segment, defaultDelim)
+      val hasKeyedColon = segment.indexOf(C.Colon.toInt) >= 0
 
       // The colon that makes this a header is outside the brackets unless it's a [N:] keyed marker
-      if (close + 1 >= content.length) {
-        bracket match {
-        case Left(_) if !isStrict => None
-        case Left(message)        => malformed(message)
-        case Right(_)             =>
+      readBracketSegment(segment, defaultDelim) match {
+      case Left(message) if isStrict || hasKeyedColon => malformed(message)
+      case Left(_)                                    => None
+      case Right((length, delimiter, isKeyed))        =>
+        if (close + 1 >= content.length)
           malformed("Expected a colon or field list after the bracket segment")
-        }
-      } else {
-        (bracket, content.charAt(close + 1)) match {
-        case (Left(_), _) if !isStrict                                    => None
-        case (Left(message), _)                                           => malformed(message)
-        case (Right((length, delimiter, isKeyed)), C.Colon | C.OpenBrace) =>
-          val key = parseHeaderKey(content.substring(0, open))
-          val (fieldTree, hasExplicitFields, colon) =
-            parseFieldList(content, close + 1, delimiter, isStrict)
-          if (isKeyed && !hasExplicitFields)
-            malformed("A keyed tabular header must specify a field list")
-          val rawAfterColon = content.substring(colon + 1)
-          if (hasExplicitFields && rawAfterColon.exists(_ != C.Space))
-            malformed("A header with a field list cannot have values on the same line")
-          val inline = Some(Token.trim(rawAfterColon)).filter(_.nonEmpty)
-          val info = ArrayHeaderInfo(key, length, delimiter, TabularLayout.leafNames(fieldTree))
-          Some(ParsedTabularHeader(info, fieldTree, hasExplicitFields, isKeyed) -> inline)
-        case (_, C.Space | C.Tab) =>
-          malformed("Whitespace after the bracket segment is not allowed")
-        case _ if isStrict =>
-          malformed("Content between bracket segment and colon is not allowed in strict mode")
-        case _ => None
-        }
+        else
+          content.charAt(close + 1) match {
+          case C.Colon | C.OpenBrace =>
+            val key = parseHeaderKey(content.substring(0, open))
+            val (fieldTree, hasExplicitFields, colon) =
+              parseFieldList(content, close + 1, delimiter, isStrict)
+            if (isKeyed && !hasExplicitFields)
+              malformed("A keyed tabular header must specify a field list")
+            val rawAfterColon = content.substring(colon + 1)
+            if (hasExplicitFields && rawAfterColon.exists(_ != C.Space))
+              malformed("A header with a field list cannot have values on the same line")
+            val inline = Some(Token.trim(rawAfterColon)).filter(_.nonEmpty)
+            val info = ArrayHeaderInfo(key, length, delimiter, TabularLayout.leafNames(fieldTree))
+            Some(ParsedTabularHeader(info, fieldTree, hasExplicitFields, isKeyed) -> inline)
+          case C.Space | C.Tab =>
+            malformed("Whitespace after the bracket segment is not allowed")
+          case _ if isStrict || isKeyed =>
+            malformed("Content between bracket segment and colon is not allowed in strict mode")
+          case _ => None
+          }
       }
     }
   }
