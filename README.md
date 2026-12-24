@@ -177,8 +177,17 @@ if (result.isSuccess()) System.out.println(result.getValue());
 //   1,Ada
 ```
 
-`JToon4s.decode(toon)` returns a `ToonResult<DecodeError, JsonValue>` the same way. A runnable version
-of this example is compiled with the build:
+`JToon4s.decode(toon)` returns a `ToonResult<DecodeError, JsonValue>` the same way.
+
+If you already have JSON text, convert it directly. Both methods also take the options as a second argument:
+
+```java
+JToon4s.encodeJson("{\"id\":1,\"name\":\"Ada\"}").getValue();   // id: 1
+                                                             // name: Ada
+JToon4s.decodeToJson("id: 1\nname: Ada").getValue();         // {"id":1,"name":"Ada"}
+```
+
+A runnable version of these examples is compiled with the build:
 [`JavaQuickstart.java`](./core/src/test/java/io/toonformat/toon4s/JavaQuickstart.java).
 
 ---

@@ -6,6 +6,7 @@ import java.util.Map;
 
 import io.toonformat.toon4s.error.DecodeError;
 import io.toonformat.toon4s.error.EncodeError;
+import io.toonformat.toon4s.error.ToonError;
 
 /**
  * The Java usage shown in the README, compiled with the build so it cannot rot. JavaQuickstartSpec
@@ -36,6 +37,31 @@ public final class JavaQuickstart {
     /** Decodes TOON into the JsonValue tree; a failure carries a DecodeError. */
     public static JsonValue decode(String toon) {
         ToonResult<DecodeError, JsonValue> result = JToon4s.decode(toon);
+        if (!result.isSuccess()) {
+            throw new IllegalArgumentException(result.getError().getMessage());
+        }
+        return result.getValue();
+    }
+
+    /** Converts JSON text, such as a request body, to TOON. */
+    public static String fromJson(String json) {
+        return valueOf(JToon4s.encodeJson(json));
+    }
+
+    public static String fromJson(String json, EncodeOptions options) {
+        return valueOf(JToon4s.encodeJson(json, options));
+    }
+
+    /** Converts TOON to JSON text. */
+    public static String toJson(String toon) {
+        return valueOf(JToon4s.decodeToJson(toon));
+    }
+
+    public static String toJson(String toon, DecodeOptions options) {
+        return valueOf(JToon4s.decodeToJson(toon, options));
+    }
+
+    private static String valueOf(ToonResult<? extends ToonError, String> result) {
         if (!result.isSuccess()) {
             throw new IllegalArgumentException(result.getError().getMessage());
         }
