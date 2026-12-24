@@ -52,7 +52,10 @@ object Decoders {
     case Some(header) if header._1.key.isEmpty =>
       cursor.advance()
       decodeArray(header, cursor, 0, options)
-    case None if content == "[]" || (cursor.length == 1 && isScalar(content)) =>
+    case None if content == "[]" =>
+      cursor.advance()
+      JArray(Vector.empty)
+    case None if cursor.length == 1 && isScalar(content) =>
       cursor.advance()
       parsePrimitiveWithValidation(content, options)
     case _ => decodeFields(Scope.at(0), cursor, options, VectorMap.empty)
@@ -128,7 +131,8 @@ object Decoders {
     case None =>
       val (key, valueStart) = parseKeyToken(content, 0)
       val token = content.substring(valueStart).trim
-      if (token.nonEmpty) (key, parsePrimitiveWithValidation(token, options))
+      if (token == "[]") (key, JArray(Vector.empty))
+      else if (token.nonEmpty) (key, parsePrimitiveWithValidation(token, options))
       else {
         val scope = Scope.open(cursor, depth + 1, options)
         if (scope.nextLine(cursor).nonEmpty) validateDepth(scope.start, options)
@@ -222,6 +226,7 @@ object Decoders {
         if (header._1.fields.nonEmpty)
           Scope.reject(line, "A table in a list needs a key")
         decodeArray(header, cursor, depth, options)
+      case None if content == "[]"   => JArray(Vector.empty)
       case None if isScalar(content) => parsePrimitiveWithValidation(content, options)
       case _                         =>
         val first = decodeField(line, content, depth + 1, cursor, options)

@@ -105,7 +105,9 @@ object ImmutableDecoders {
           }
         }
       case Some(line) if scan.lines.length == 1 && !isKeyValueLine(line) =>
-        parsePrimitiveWithValidation(line.content.trim, options)
+        val trimmed = line.content.trim
+        if (trimmed == "[]") JArray(Vector.empty)
+        else parsePrimitiveWithValidation(trimmed, options)
       case _ =>
         val (obj, _) = decodeObject(cursor, 0, options)
         obj
@@ -239,7 +241,8 @@ object ImmutableDecoders {
       val (key, restIdx) = Parser.parseKeyToken(line.content, 0)
       val rest = line.content.substring(restIdx).trim
 
-      if (rest.nonEmpty) {
+      if (rest == "[]") (KeyValueParse(key, JArray(Vector.empty), baseDepth), nextCursor)
+      else if (rest.nonEmpty) {
         // Inline value
         val value = parsePrimitiveWithValidation(rest, options)
         (KeyValueParse(key, value, baseDepth), nextCursor)
