@@ -3,7 +3,6 @@ package io.toonformat.toon4s
 import scala.util.Try
 
 import io.toonformat.toon4s.decode.Decoders
-import io.toonformat.toon4s.encode.Encoders
 import io.toonformat.toon4s.error.{DecodeError, EncodeError}
 import io.toonformat.toon4s.util.EitherUtils._
 
@@ -73,9 +72,7 @@ object Toon {
       normalized <- Try(internal.Normalize.toJson(value)).toEitherMap(t =>
         EncodeError.Normalization(t.getMessage)
       )
-      out <- Try(Encoders.encode(normalized, options)).toEitherMap(t =>
-        EncodeError.Normalization(t.getMessage)
-      )
+      out <- internal.Encoding.encode(normalized, options)
     } yield out
 
   /**
@@ -125,9 +122,7 @@ object Toon {
       normalized <- Try(internal.Normalize.toJson(value)).toEitherMap(t =>
         EncodeError.Normalization(t.getMessage)
       )
-      _ <- Try { Encoders.encodeTo(normalized, out, options); out.flush() }.toEitherMap(t =>
-        EncodeError.Normalization(t.getMessage)
-      )
+      _ <- internal.Encoding.encodeTo(normalized, out, options)
     } yield ()
 
   /**

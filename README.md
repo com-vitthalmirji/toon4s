@@ -321,6 +321,22 @@ also: [Delimiters & headers](./SCALA-TOON-SPECIFICATION.md#delimiters--length-ma
 | `Product` (case classes / tuples)                                        | Converted through `productElementNames` + `productIterator`.                                        |
 | `Java time` (`Instant`, `ZonedDateTime`, etc.)                           | ISO‑8601 strings, UTC-normalized for deterministic prompts.                                         |
 
+### Transforming values while encoding
+
+`EncodeOptions.replacer` can replace or omit values as they are visited. The callback receives the
+key, value, and a typed path (`PathSegment.Field` / `PathSegment.Index`). Use
+`EncodeReplacement.RawString` when a primitive should be emitted verbatim rather than quoted or
+escaped:
+
+```scala
+val options = EncodeOptions(replacer = Some { (key, value, path) =>
+  if (key == "password") None
+  else Some(EncodeReplacement.Json(value))
+})
+```
+
+Raw strings containing a line beginning with `#` return an `EncodeError`.
+
 Preferred (Scala 3): typed APIs with type classes.
 
 ```scala
