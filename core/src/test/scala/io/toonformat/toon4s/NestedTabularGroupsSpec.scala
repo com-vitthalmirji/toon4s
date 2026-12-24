@@ -19,6 +19,8 @@ class NestedTabularGroupsSpec extends ScalaCheckSuite {
 
   private val lenientOpts = DecodeOptions(strictness = Strictness.Lenient)
 
+  private def expectedLf(fixture: String): String = fixture.replace("\r\n", "\n")
+
   private def decodeOk(input: String, opts: DecodeOptions = strictOpts): JsonValue = {
     Toon.decode(input, opts) match {
     case Right(value) => value
@@ -186,10 +188,10 @@ class NestedTabularGroupsSpec extends ScalaCheckSuite {
         assertEquals(decodeOk(toon), expected)
         assertEquals(ImmutableDecoders.decode(toon, strictOpts), expected)
         val reencoded = Toon.encode(expected, EncodeOptions(delimiter = delim)).toOption.get
-        assertEquals(reencoded, toon)
+        assertEquals(reencoded, expectedLf(toon))
         val writer = new StringWriter()
         assert(Toon.encodeTo(expected, writer, EncodeOptions(delimiter = delim)).isRight)
-        assertEquals(writer.toString, toon)
+        assertEquals(writer.toString, expectedLf(toon))
     }
   }
 
@@ -211,7 +213,7 @@ class NestedTabularGroupsSpec extends ScalaCheckSuite {
       )
     )
     assertEquals(decodeOk(rootInput), rootExpected)
-    assertEquals(Toon.encode(rootExpected).toOption.get, rootInput)
+    assertEquals(Toon.encode(rootExpected).toOption.get, expectedLf(rootInput))
 
     val listItemInput =
       """orders[1]:
@@ -242,7 +244,7 @@ class NestedTabularGroupsSpec extends ScalaCheckSuite {
       )
     )
     assertEquals(decodeOk(listItemInput), listItemExpected)
-    assertEquals(Toon.encode(listItemExpected).toOption.get, listItemInput)
+    assertEquals(Toon.encode(listItemExpected).toOption.get, expectedLf(listItemInput))
   }
 
   test("allows repeated field names across different nesting levels") {
@@ -275,7 +277,7 @@ class NestedTabularGroupsSpec extends ScalaCheckSuite {
     )
 
     assertEquals(decodeOk(toon), expected)
-    assertEquals(Toon.encode(expected).toOption.get, toon)
+    assertEquals(Toon.encode(expected).toOption.get, expectedLf(toon))
   }
 
   test("supports quoted field and group names including braces, delimiters, and path expansion") {
@@ -303,7 +305,7 @@ class NestedTabularGroupsSpec extends ScalaCheckSuite {
       )
     )
     assertEquals(decodeOk(toon), expected)
-    assertEquals(Toon.encode(expected).toOption.get, toon)
+    assertEquals(Toon.encode(expected).toOption.get, expectedLf(toon))
 
     // With PathExpansion.Safe, quoted dotted keys stay literal while unquoted dotted keys expand
     val pathToon =
