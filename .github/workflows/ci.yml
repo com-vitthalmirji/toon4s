@@ -65,6 +65,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
+    # macos-latest runners are a known scarce resource on GitHub's shared pool and can sit
+    # queued with no runner ever assigned (steps: [], runner_name: "") for 15-20 minutes before
+    # being cancelled. toon4s has no macOS-specific code path (pure JVM, cross-built Scala), so
+    # this leg is advisory, not a merge gate: continue-on-error keeps it visible without blocking
+    # PRs on GitHub's own runner-capacity availability, and timeout-minutes bounds the wait so a
+    # stuck job fails fast instead of hanging.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 12 || 30 }}
     strategy:
       fail-fast: false
       matrix:
