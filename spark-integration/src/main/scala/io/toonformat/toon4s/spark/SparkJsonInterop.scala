@@ -59,31 +59,28 @@ object SparkJsonInterop {
    *   }}}
    */
   def rowToJsonValue(row: Row, schema: StructType): JsonValue = {
-    rowToJsonValueWithFields(row, schema.fields.zipWithIndex)
+    // The position in `fields` is the position in the row, so no index pairs are needed
+    val fields = schema.fields
+    JObj(VectorMap.from(Iterator.tabulate(fields.length)(i => namedValue(row, fields(i), i))))
   }
 
   /**
    * Convert Spark Row to JsonValue using pre-computed field index pairs.
    *
    * Avoids re-computing `schema.fields.zipWithIndex` on every row when called inside a partition
-   * loop. Callers should compute the indexed fields once per partition and reuse.
+   * loop. Callers should compute the indexed fields once per partition and reuse. Nested structs
+   * need no pairs of their own.
    */
   def rowToJsonValueWithFields(
       row: Row,
       fieldsWithIndex: Array[(StructField, Int)],
   ): JsonValue = {
-    val pairs = new Array[(String, JsonValue)](fieldsWithIndex.length)
-    var i = 0
-    while (i < fieldsWithIndex.length) {
-      val (field, idx) = fieldsWithIndex(i)
-      val value =
-        if (row.isNullAt(idx)) JNull
-        else fieldToJsonValue(row.get(idx), field.dataType)
-      pairs(i) = (field.name, value)
-      i += 1
-    }
+    val pairs = fieldsWithIndex.iterator.map { case (field, idx) => namedValue(row, field, idx) }
     JObj(VectorMap.from(pairs))
   }
+
+  private def namedValue(row: Row, field: StructField, idx: Int): (String, JsonValue) =
+    field.name -> (if (row.isNullAt(idx)) JNull else fieldToJsonValue(row.get(idx), field.dataType))
 
   /**
    * Convert Spark field value to JsonValue.
