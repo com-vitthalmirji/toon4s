@@ -87,9 +87,12 @@ class EncodeReplacerSpec extends FunSuite {
     assertEquals(Toon.encode(value, options), Right("number: 42\nflag: true"))
   }
 
-  test("raw placeholders cannot corrupt another raw value") {
+  test("raw placeholder restoration does not rescan substituted content") {
     val value = JObj(VectorMap("first" -> JString("x"), "second" -> JString("y")))
-    val rawValue = "\u0000toon4s-raw-1\u0000"
+    val rawValue = io.toonformat.toon4s.encode.Primitives.encodeStringLiteral(
+      "\u0000toon4s-raw-1\u0000",
+      Delimiter.Comma,
+    )
     val options = EncodeOptions(replacer = Some {
       (key, current, _) =>
         if (key == "first") Some(RawString(rawValue))
@@ -97,7 +100,10 @@ class EncodeReplacerSpec extends FunSuite {
         else Some(JsonReplacement(current))
     })
 
-    assertEquals(Toon.encode(value, options), Right(s"first: $rawValue\nsecond: true"))
+    assertEquals(
+      Toon.encode(value, options),
+      Right(s"first: $rawValue\nsecond: true"),
+    )
   }
 
   test("RawString returned for a container is ignored") {

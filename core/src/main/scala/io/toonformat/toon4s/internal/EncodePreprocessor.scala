@@ -11,14 +11,35 @@ private[toon4s] object EncodePreprocessor {
 
   final case class Prepared(value: JsonValue, rawStrings: Vector[(String, String)]) {
 
-    def restoreRawStrings(encoded: String, delimiter: Delimiter): String =
-      rawStrings.foldLeft(encoded) {
-        case (result, (token, raw)) =>
-          result.replace(
-            io.toonformat.toon4s.encode.Primitives.encodeStringLiteral(token, delimiter),
-            raw,
-          )
+    def restoreRawStrings(encoded: String, delimiter: Delimiter): String = {
+      val replacements = rawStrings
+        .map {
+          case (token, raw) =>
+            io.toonformat.toon4s.encode.Primitives.encodeStringLiteral(token, delimiter) -> raw
+        }
+        .sortWith {
+          case ((left, _), (right, _)) => left.length > right.length
+        }
+      val builder = new StringBuilder(encoded.length)
+      var index = 0
+      while (index < encoded.length) {
+        var replacementIndex = 0
+        var matched = false
+        while (replacementIndex < replacements.length && !matched) {
+          val (pattern, raw) = replacements(replacementIndex)
+          if (encoded.startsWith(pattern, index)) {
+            builder.append(raw)
+            index += pattern.length
+            matched = true
+          } else replacementIndex += 1
+        }
+        if (!matched) {
+          builder.append(encoded.charAt(index))
+          index += 1
+        }
       }
+      builder.result()
+    }
 
   }
 
