@@ -69,7 +69,7 @@ class EncodeReplacerSpec extends FunSuite {
             VectorMap(
               "rows" -> JArray(Vector(JObj(VectorMap("name" -> JString("Grace")))))
             )
-          )
+          ),
         )
       ),
     )

@@ -22,7 +22,7 @@ private[toon4s] object EncodePreprocessor {
 
   }
 
-  private final case class PendingRaw(path: List[PathSegment], value: String)
+  final private case class PendingRaw(path: List[PathSegment], value: String)
 
   def prepare(
       value: JsonValue,
@@ -39,10 +39,10 @@ private[toon4s] object EncodePreprocessor {
     ): Option[JsonValue] = {
       if (failure.nonEmpty) return None
       val selected = replacer(key, original, path) match {
-      case None if path.nonEmpty => return None
-      case None                  => original
+      case None if path.nonEmpty              => return None
+      case None                               => original
       case Some(JsonReplacement(replacement)) => replacement
-      case Some(RawString(raw)) =>
+      case Some(RawString(raw))               =>
         original match {
         case JNull | JBool(_) | JNumber(_) | JString(_) =>
           if (raw.split("\\R", -1).exists(_.startsWith("#"))) {
@@ -94,32 +94,32 @@ private[toon4s] object EncodePreprocessor {
     val transformed = transform(value, "", Nil, Nil)
     failure match {
     case Some(error) => Left(error)
-    case None => transformed match {
-    case None =>
-      Right(Prepared(value, Vector.empty))
-    case Some(transformed) =>
-      val rawEntries = pending.result()
-      var prepared = transformed
-      val tokens = Vector.newBuilder[(String, String)]
-      var tokenIndex = 0
-      rawEntries.foreach {
-        case PendingRaw(path, raw) =>
-          var token = s"\u0000toon4s-raw-$tokenIndex\u0000"
-          while (containsToken(prepared, token) || rawEntries.exists(_.value.contains(token))) {
+    case None        => transformed match {
+      case None =>
+        Right(Prepared(value, Vector.empty))
+      case Some(transformed) =>
+        val rawEntries = pending.result()
+        var prepared = transformed
+        val tokens = Vector.newBuilder[(String, String)]
+        var tokenIndex = 0
+        rawEntries.foreach {
+          case PendingRaw(path, raw) =>
+            var token = s"\u0000toon4s-raw-$tokenIndex\u0000"
+            while (containsToken(prepared, token) || rawEntries.exists(_.value.contains(token))) {
+              tokenIndex += 1
+              token = s"\u0000toon4s-raw-$tokenIndex\u0000"
+            }
+            prepared = replaceAtPath(prepared, path, JString(token))
+            tokens += token -> raw
             tokenIndex += 1
-            token = s"\u0000toon4s-raw-$tokenIndex\u0000"
-          }
-          prepared = replaceAtPath(prepared, path, JString(token))
-          tokens += token -> raw
-          tokenIndex += 1
+        }
+        Right(Prepared(prepared, tokens.result()))
       }
-      Right(Prepared(prepared, tokens.result()))
-    }
     }
   }
 
   private def containsToken(value: JsonValue, token: String): Boolean = value match {
-  case JString(s) => s.contains(token)
+  case JString(s)   => s.contains(token)
   case JObj(fields) =>
     fields.exists {
       case (key, child) => key.contains(token) || containsToken(child, token)
@@ -133,7 +133,7 @@ private[toon4s] object EncodePreprocessor {
       path: List[PathSegment],
       replacement: JsonValue,
   ): JsonValue = path match {
-  case Nil => replacement
+  case Nil                             => replacement
   case PathSegment.Field(name) :: rest =>
     value match {
     case JObj(fields) =>

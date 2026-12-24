@@ -12,7 +12,7 @@ private[toon4s] object Encoding {
 
   def encode(value: JsonValue, options: EncodeOptions): EncodeResult[String] =
     options.replacer match {
-    case None => safely(Encoders.encode(value, options))
+    case None           => safely(Encoders.encode(value, options))
     case Some(replacer) =>
       prepare(value, replacer).flatMap { prepared =>
         safely(Encoders.encode(prepared.value, options)).map(
