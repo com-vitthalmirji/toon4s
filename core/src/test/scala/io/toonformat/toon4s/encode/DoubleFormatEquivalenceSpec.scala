@@ -1,8 +1,10 @@
 package io.toonformat.toon4s
 package encode
 
+import scala.concurrent.duration._
 import scala.util.Random
 
+import io.toonformat.toon4s.internal.ShortestDecimal
 import munit.FunSuite
 
 /**
@@ -11,7 +13,10 @@ import munit.FunSuite
  */
 class DoubleFormatEquivalenceSpec extends FunSuite {
 
-  private def reference(d: Double): String = NumberFormatReference(BigDecimal(d))
+  // On JDK 18 and older two million doubles can take longer than the default of 30 seconds
+  override val munitTimeout = 2.minutes
+
+  private def reference(d: Double): String = NumberFormatReference(ShortestDecimal(d))
 
   private def check(d: Double): Unit =
     assertEquals(

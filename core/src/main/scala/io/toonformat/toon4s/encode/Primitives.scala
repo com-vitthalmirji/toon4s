@@ -3,6 +3,7 @@ package encode
 
 import io.toonformat.toon4s.{Constants => C, Delimiter}
 import io.toonformat.toon4s.JsonValue._
+import io.toonformat.toon4s.internal.ShortestDecimal
 
 private[toon4s] object Primitives {
 
@@ -99,24 +100,27 @@ private[toon4s] object Primitives {
     if (n.bitLength < 64) n.toString else formatBigDecimal(BigDecimal(n))
 
   /**
-   * Format a double in canonical TOON form. Java's Double.toString already produces the shortest
-   * round-trip digits; in the range where the spec requires plain decimal, this reformats those
-   * digits in one pass into a single buffer, without allocating a BigDecimal. The output is
-   * byte-identical to formatBigDecimal(BigDecimal(d)). NaN and the infinities are null (section 3).
+   * Format a double in canonical TOON form, with the digits of [[ShortestDecimal]]. In the range
+   * where the spec requires plain decimal, this reformats the text of Double.toString in one pass
+   * into a single buffer, without allocating a BigDecimal, if that text has the shortest digits.
+   * The output is byte-identical to formatBigDecimal(ShortestDecimal(d)). NaN and the infinities
+   * are null (section 3).
    */
   def formatDouble(d: Double): String = {
     val magnitude = math.abs(d)
     if (!d.isFinite) nullToken
     else if (d == 0.0) "0" // covers +0.0 and -0.0
-    else if (magnitude >= 1e-6 && magnitude < 1e21) {
-      val sb = new java.lang.StringBuilder(24)
-      appendCanonicalDouble(sb, d)
-      sb.toString
-    } else formatBigDecimal(BigDecimal(d))
+    else {
+      val text = java.lang.Double.toString(d)
+      if (magnitude >= 1e-6 && magnitude < 1e21 && ShortestDecimal.isShortest(d, text)) {
+        val sb = new java.lang.StringBuilder(24)
+        appendCanonicalDouble(sb, text)
+        sb.toString
+      } else formatBigDecimal(ShortestDecimal.fromText(d, text))
+    }
   }
 
-  private def appendCanonicalDouble(sb: java.lang.StringBuilder, d: Double): Unit = {
-    val s = java.lang.Double.toString(d)
+  private def appendCanonicalDouble(sb: java.lang.StringBuilder, s: String): Unit = {
     val n = s.length
     var start = 0
     if (s.charAt(0) == '-') {

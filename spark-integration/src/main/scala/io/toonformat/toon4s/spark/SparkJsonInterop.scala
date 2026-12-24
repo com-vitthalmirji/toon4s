@@ -7,6 +7,7 @@ import scala.util.Try
 import io.toonformat.toon4s.JsonValue
 import io.toonformat.toon4s.JsonValue._
 import io.toonformat.toon4s.encode.Primitives
+import io.toonformat.toon4s.internal.ShortestDecimal
 import io.toonformat.toon4s.spark.error.SparkToonError
 import org.apache.spark.sql.Row
 import org.apache.spark.sql.types._
@@ -111,12 +112,12 @@ object SparkJsonInterop {
   case DoubleType =>
     val d = value.asInstanceOf[Double]
     if (d.isNaN || d.isInfinity) JNull // NaN and Infinity not supported in JSON
-    else JNumber(BigDecimal(d))
+    else JNumber(ShortestDecimal(d))
 
   case FloatType =>
     val f = value.asInstanceOf[Float]
     if (f.isNaN || f.isInfinity) JNull
-    else JNumber(BigDecimal(f.toDouble))
+    else JNumber(ShortestDecimal(f.toDouble))
 
   case BooleanType =>
     JBool(value.asInstanceOf[Boolean])

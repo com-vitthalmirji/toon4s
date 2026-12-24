@@ -4,6 +4,7 @@ import scala.collection.immutable.VectorMap
 
 import io.toonformat.toon4s.JsonValue
 import io.toonformat.toon4s.JsonValue._
+import io.toonformat.toon4s.internal.ShortestDecimal
 
 trait Encoder[A] {
 
@@ -27,10 +28,10 @@ object Encoder {
   implicit val longEncoder: Encoder[Long] = (n: Long) => JNumber(BigDecimal(n))
 
   implicit val doubleEncoder: Encoder[Double] = (d: Double) =>
-    if (d.isInfinity || d.isNaN) JNull else JNumber(BigDecimal(d))
+    if (d.isInfinity || d.isNaN) JNull else JNumber(ShortestDecimal(d))
 
   implicit val floatEncoder: Encoder[Float] = (f: Float) =>
-    if (f.isInfinite || f.isNaN) JNull else JNumber(BigDecimal.decimal(f))
+    if (f.isInfinite || f.isNaN) JNull else JNumber(ShortestDecimal(f))
 
   implicit val bigIntEncoder: Encoder[BigInt] = (n: BigInt) => JNumber(BigDecimal(n))
 
@@ -76,8 +77,8 @@ object Encoder {
   case i: Int                  => JNumber(BigDecimal(i))
   case l: Long                 => JNumber(BigDecimal(l))
   case bi: BigInt              => JNumber(BigDecimal(bi))
-  case f: Float if f.isFinite  => JNumber(BigDecimal.decimal(f))
-  case d: Double if d.isFinite => JNumber(BigDecimal(d))
+  case f: Float if f.isFinite  => JNumber(ShortestDecimal(f))
+  case d: Double if d.isFinite => JNumber(ShortestDecimal(d))
   case f: Float                => JNull
   case d: Double               => JNull
   case bd: BigDecimal          => JNumber(bd)
