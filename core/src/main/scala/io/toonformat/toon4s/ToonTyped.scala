@@ -32,7 +32,7 @@ object ToonTyped {
   def encode[A](value: A, options: EncodeOptions = EncodeOptions())(implicit
       enc: Encoder[A]): EncodeResult[String] = {
     val json = enc.apply(value)
-    Right(io.toonformat.toon4s.encode.Encoders.encode(json, options))
+    internal.Encoding.encode(json, options)
   }
 
   /**
@@ -60,7 +60,7 @@ object ToonTyped {
   def encodeTo[A](value: A, out: java.io.Writer, options: EncodeOptions = EncodeOptions())(implicit
       enc: Encoder[A]): EncodeResult[Unit] = {
     val json = enc.apply(value)
-    Right { io.toonformat.toon4s.encode.Encoders.encodeTo(json, out, options); out.flush() }
+    internal.Encoding.encodeTo(json, out, options)
   }
 
   /**

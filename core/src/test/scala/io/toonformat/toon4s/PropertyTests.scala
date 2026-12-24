@@ -81,6 +81,15 @@ class PropertyTests extends ScalaCheckSuite {
     }
   }
 
+  property("a no-op replacer preserves encoded output") {
+    forAll(genJsonValue(3)) {
+      json =>
+        val options =
+          EncodeOptions(replacer = Some((_, value, _) => Some(EncodeReplacement.Json(value))))
+        Toon.encode(json, options) == Toon.encode(json)
+    }
+  }
+
   property("decoded value can be re-encoded") {
     forAll(genJsonValue(3)) {
       json =>
