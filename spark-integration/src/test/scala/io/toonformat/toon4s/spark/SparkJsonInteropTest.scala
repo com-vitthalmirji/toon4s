@@ -267,6 +267,65 @@ class SparkJsonInteropTest extends SparkTestSuite {
     assertEquals(scores.get(2), Some("high"))
   }
 
+  test("rowToJsonValue: structs in structs, arrays and maps, three levels deep") {
+    val leaf = StructType("fedcba".map(name => StructField(name.toString, IntegerType)))
+    val middle = StructType(Seq(
+      StructField("leaf", leaf),
+      StructField("leaves", ArrayType(leaf)),
+      StructField("byName", MapType(StringType, leaf)),
+    ))
+    val schema = StructType(Seq(StructField("id", IntegerType), StructField("middle", middle)))
+
+    val leafRow = Row(1, 2, 3, 4, 5, null)
+    val row = Row(7, Row(leafRow, Seq(leafRow, null), Map("k" -> leafRow)))
+
+    // Compared as text, because the equality of two JObj ignores the order of the fields
+    val leafJson = """{"f":1,"e":2,"d":3,"c":4,"b":5,"a":null}"""
+    val expected =
+      s"""{"id":7,"middle":{"leaf":$leafJson,"leaves":[$leafJson,null],"byName":{"k":$leafJson}}}"""
+    val fromSchema = SparkJsonInterop.rowToJsonValue(row, schema)
+    val fromPairs = SparkJsonInterop.rowToJsonValueWithFields(row, schema.fields.zipWithIndex)
+    assertEquals(SparkJsonInterop.encodeAsJson(fromSchema), expected)
+    assertEquals(SparkJsonInterop.encodeAsJson(fromPairs), expected)
+  }
+
+  // Issue #178: every row used to build the field and index pairs of each nested struct again
+  test("rowToJsonValueWithFields: a nested struct costs no more than the same struct on its own") {
+    val width = 40
+    val names = (1 to width).map(i => s"f$i")
+    val flat = StructType(names.map(StructField(_, StringType)))
+    val flatRow = Row.fromSeq(names)
+
+    // Three structs inside each other: the outer two hold the next one in an extra field
+    def around(inner: StructType) = flat.add(StructField("inner", inner))
+    val nested = around(around(flat))
+    val nestedRow = Row.fromSeq(names :+ Row.fromSeq(names :+ flatRow))
+
+    // The same three structs, one by one, with a string in place of the inner struct
+    val wide = flat.add(StructField("inner", StringType))
+    val wideRow = Row.fromSeq(names :+ "inner")
+
+    val inOne = allocatedPerRow(nestedRow, nested)
+    val oneByOne = allocatedPerRow(flatRow, flat) + 2 * allocatedPerRow(wideRow, wide)
+    assert(inOne < oneByOne + 8 * width, s"$inOne bytes per row, one by one $oneByOne")
+  }
+
+  /** Bytes that converting one row allocates, with the fields prepared as in a partition loop. */
+  private def allocatedPerRow(row: Row, schema: StructType): Long = {
+    val threads = java.lang.management.ManagementFactory.getThreadMXBean
+      .asInstanceOf[com.sun.management.ThreadMXBean]
+    val fieldsWithIndex = schema.fields.zipWithIndex
+    val rows = 2000
+
+    def measure(): Long = {
+      val before = threads.getCurrentThreadAllocatedBytes
+      (1 to rows).foreach(_ => SparkJsonInterop.rowToJsonValueWithFields(row, fieldsWithIndex))
+      (threads.getCurrentThreadAllocatedBytes - before) / rows
+    }
+    // The first rounds also count what the JVM does while it warms up
+    Vector.fill(10)(measure()).min
+  }
+
   test("jsonValueToValue: keep large integers as Long, not rounded Double") {
     val big = JNumber(BigDecimal(Long.MaxValue))
     assertEquals(SparkJsonInterop.jsonValueToValue(big), Long.MaxValue)
