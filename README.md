@@ -542,11 +542,11 @@ These are conscious design decisions:
 
 - **Numeric domain (spec sections 2 and 4)**: The core models numbers as arbitrary-precision `BigDecimal`, so decoding
   is lossless (the spec's recommended lossless-first policy) and no value is rounded through binary floating point.
-  Numbers are emitted in plain decimal across the entire finite range, including `|n| >= 1e21` and `|n| < 1e-6` where the
-  spec permits, but does not require, exponent notation. This is conformant and deterministic; it differs in form, not
-  value, from JavaScript-based encoders which use exponent outside that range. `NaN` and `+/-Infinity` normalize to
-  `null` (spec section 3). In the Spark integration the schema-aware decode path is lossless and large integers
-  round-trip exactly.
+  Zero and numbers with `1e-6 <= |n| < 1e21` are emitted in plain decimal, as the spec requires. Outside that range the
+  spec permits exponent notation, and the shorter form is used: `1e+1000` instead of 1001 digits, but an exact 30-digit
+  integer stays plain. Earlier versions always used plain decimal, so the text for such numbers changed, but not their
+  value. JSON output follows the same rule. `NaN` and `+/-Infinity` normalize to `null` (spec section 3). In the Spark
+  integration the schema-aware decode path is lossless and large integers round-trip exactly.
 
 - **No mutation**: Immutability with tailrec. Trade: ~20% throughput decrease. Gain: **zero race conditions, zero hidden
   state, composable functions**.

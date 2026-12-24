@@ -50,27 +50,44 @@ private[toon4s] object Primitives {
     builder.result()
   }
 
-  // toPlainString emits plain decimal across the whole finite range. Spec section 2 requires plain
-  // form only for 1e-6 <= |n| < 1e21 and merely permits exponent outside it, so emitting plain
-  // everywhere is conformant and deterministic (it differs in form, not value, from JS encoders).
+  // Spec section 2 requires plain decimal for zero and for 1e-6 <= |n| < 1e21, and permits an
+  // exponent outside that range. There, the exponent form is used when it is the shorter one:
+  // 1e1000 would take 1001 digits, but an exact 30-digit integer stays as it is.
   private def normalizeNumber(n: BigDecimal): String = {
     val bd = n.bigDecimal
     // Fast path: integral value (no fractional digits) that fits in a long. The canonical form of
     // such a value is just its digits, so skip stripTrailingZeros and toPlainString. The digit
     // bound keeps the long conversion exact (a value with at most 18 digits cannot overflow long).
-    if (bd.scale() <= 0 && (bd.precision() - bd.scale()) <= 18) {
+    if (bd.scale() <= 0 && (bd.precision().toLong - bd.scale()) <= 18) {
       java.lang.Long.toString(bd.longValue())
     } else {
-      val normalized = bd.stripTrailingZeros.toPlainString
-      if (normalized == "-0") "0" else normalized
+      val digits = bd.stripTrailingZeros
+      val exponent = digits.precision().toLong - digits.scale() - 1
+      if (digits.signum() == 0) "0"
+      else if (exponent >= -6 && exponent < 21) digits.toPlainString
+      else {
+        val compact = digits.toString.replace('E', 'e')
+        if (compact.length < plainLength(digits)) compact else digits.toPlainString
+      }
     }
+  }
+
+  // The length of n.toPlainString for a non-zero n, without building the string
+  private def plainLength(n: java.math.BigDecimal): Long = {
+    val precision = n.precision().toLong
+    val scale = n.scale().toLong
+    val sign = if (n.signum() < 0) 1 else 0
+    if (scale <= 0) sign + precision - scale
+    else if (scale < precision) sign + precision + 1
+    else sign + scale + 2
   }
 
   // Raw-value primitive formatting. Lets typed callers (such as the Spark integration) emit
   // canonical TOON tokens straight from primitive values without first wrapping them in a
   // JsonValue. Output is identical to encodePrimitive for the same value.
   //
-  // None of these allocate a BigDecimal.
+  // formatLong never allocates a BigDecimal, formatBigInt not for a value that fits in a long, and
+  // formatDouble not in the range where the spec requires plain decimal.
 
   val nullToken: String = C.NullLiteral
 
@@ -78,21 +95,24 @@ private[toon4s] object Primitives {
 
   def formatLong(n: Long): String = java.lang.Long.toString(n)
 
-  def formatBigInt(n: BigInt): String = n.toString
+  def formatBigInt(n: BigInt): String =
+    if (n.bitLength < 64) n.toString else formatBigDecimal(BigDecimal(n))
 
   /**
-   * Format a double in canonical TOON form (plain decimal, no exponent, no trailing zeros) without
-   * allocating a BigDecimal. Java's Double.toString already produces the shortest round-trip
-   * digits; this reformats those digits in one pass into a single buffer, so the output is
-   * byte-identical to BigDecimal(d).stripTrailingZeros.toPlainString.
+   * Format a double in canonical TOON form. Java's Double.toString already produces the shortest
+   * round-trip digits; in the range where the spec requires plain decimal, this reformats those
+   * digits in one pass into a single buffer, without allocating a BigDecimal. The output is
+   * byte-identical to formatBigDecimal(BigDecimal(d)).
    */
-  def formatDouble(d: Double): String =
+  def formatDouble(d: Double): String = {
+    val magnitude = math.abs(d)
     if (d == 0.0) "0" // covers +0.0 and -0.0
-    else {
+    else if (magnitude >= 1e-6 && magnitude < 1e21) {
       val sb = new java.lang.StringBuilder(24)
       appendCanonicalDouble(sb, d)
       sb.toString
-    }
+    } else formatBigDecimal(BigDecimal(d))
+  }
 
   private def appendCanonicalDouble(sb: java.lang.StringBuilder, d: Double): Unit = {
     val s = java.lang.Double.toString(d)

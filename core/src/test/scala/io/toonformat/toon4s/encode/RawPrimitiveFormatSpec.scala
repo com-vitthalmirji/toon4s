@@ -26,17 +26,19 @@ class RawPrimitiveFormatSpec extends FunSuite {
       BigInt("9223372036854775808"),
       BigInt("-9223372036854775809"),
       BigInt("100000000000000000000000"),
+      BigInt("-123456789012345678901234567890"),
     )
     values.foreach(n => assertParity(Primitives.formatBigInt(n), JNumber(BigDecimal(n))))
   }
 
   test("formatDouble matches encodePrimitive") {
-    val values = List(0.0D, -0.0D, 3.14D, 25.5D, 1e10D, 1e-3D, 123.456D)
+    val values = List(0.0D, -0.0D, 3.14D, 25.5D, 1e10D, 1e-3D, 123.456D, 1e21D, -2.5e300D, 1e-7D)
     values.foreach(d => assertParity(Primitives.formatDouble(d), JNumber(BigDecimal(d))))
   }
 
   test("formatBigDecimal matches encodePrimitive") {
-    val values = List(BigDecimal("1.5000"), BigDecimal("1e6"), BigDecimal("-0"))
+    val values =
+      List(BigDecimal("1.5000"), BigDecimal("1e6"), BigDecimal("-0"), BigDecimal("1e1000"))
     values.foreach(n => assertParity(Primitives.formatBigDecimal(n), JNumber(n)))
   }
 
