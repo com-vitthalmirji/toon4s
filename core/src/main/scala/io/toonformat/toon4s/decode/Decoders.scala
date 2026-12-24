@@ -29,6 +29,16 @@ object Decoders {
   def decode(input: String, options: DecodeOptions): JsonValue = {
     val isStrict = options.strictness == Strictness.Strict
     val scan = Scanner.toParsedLines(input, options.indent, isStrict)
+    decodeAndExpand(scan, options)
+  }
+
+  private[toon4s] def decodeFrom(in: java.io.Reader, options: DecodeOptions): JsonValue = {
+    val isStrict = options.strictness == Strictness.Strict
+    val scan = Scanner.toParsedLines(in, options.indent, isStrict)
+    decodeAndExpand(scan, options)
+  }
+
+  private def decodeAndExpand(scan: ScanResult, options: DecodeOptions): JsonValue = {
     val parsed = decodeScan(scan, options)
     PathExpander.expand(parsed, options)
   }

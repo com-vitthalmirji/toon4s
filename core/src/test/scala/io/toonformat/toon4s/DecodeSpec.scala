@@ -212,4 +212,80 @@ class DecodeSpec extends FunSuite {
     assertEquals(result, Right(expected))
   }
 
+  test("decodeFrom matches decode for PathExpansion.Safe and PathExpansion.Off") {
+    val input = "a.b: 1\n"
+
+    val safeOpts = DecodeOptions(expandPaths = PathExpansion.Safe)
+    val safeExpected = JObj(VectorMap("a" -> JObj(VectorMap("b" -> JNumber(BigDecimal(1))))))
+    assertEquals(Toon.decode(input, safeOpts), Right(safeExpected))
+    assertEquals(
+      Toon.decodeFrom(new java.io.StringReader(input), safeOpts),
+      Toon.decode(input, safeOpts),
+    )
+
+    val offOpts = DecodeOptions(expandPaths = PathExpansion.Off)
+    val offExpected = JObj(VectorMap("a.b" -> JNumber(BigDecimal(1))))
+    assertEquals(Toon.decode(input, offOpts), Right(offExpected))
+    assertEquals(
+      Toon.decodeFrom(new java.io.StringReader(input), offOpts),
+      Toon.decode(input, offOpts),
+    )
+  }
+
+  test("decodeFrom matches decode for quoted dotted keys with PathExpansion.Safe and Off") {
+    val input =
+      """"a.b": 1
+        |c.d: 2
+        |""".stripMargin
+
+    List(PathExpansion.Safe, PathExpansion.Off).foreach { mode =>
+      val opts = DecodeOptions(expandPaths = mode)
+      assertEquals(Toon.decodeFrom(new java.io.StringReader(input), opts), Toon.decode(input, opts))
+    }
+
+    val safeResult = Toon.decodeFrom(
+      new java.io.StringReader(input),
+      DecodeOptions(expandPaths = PathExpansion.Safe),
+    )
+    assertEquals(
+      safeResult,
+      Right(
+        JObj(
+          VectorMap(
+            "a.b" -> JNumber(BigDecimal(1)),
+            "c" -> JObj(VectorMap("d" -> JNumber(BigDecimal(2)))),
+          )
+        )
+      ),
+    )
+  }
+
+  test("decodeFrom handles path expansion collisions identically to decode") {
+    val input =
+      """user.name: Alice
+        |user: 1
+        |""".stripMargin
+
+    val strictOpts = DecodeOptions(strictness = Strictness.Strict, expandPaths = PathExpansion.Safe)
+    assertEquals(
+      Toon.decodeFrom(new java.io.StringReader(input), strictOpts),
+      Toon.decode(input, strictOpts),
+    )
+    assert(
+      Toon
+        .decodeFrom(new java.io.StringReader(input), strictOpts)
+        .left
+        .exists(err =>
+          err.isInstanceOf[DecodeError.Syntax] && err.message.contains("Path expansion conflict")
+        )
+    )
+
+    val lenientOpts =
+      DecodeOptions(strictness = Strictness.Lenient, expandPaths = PathExpansion.Safe)
+    assertEquals(
+      Toon.decodeFrom(new java.io.StringReader(input), lenientOpts),
+      Toon.decode(input, lenientOpts),
+    )
+  }
+
 }
