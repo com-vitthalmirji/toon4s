@@ -52,6 +52,7 @@ class JavaJsonTextSpec extends FunSuite {
           assert(message.startsWith("Invalid JSON input: "), message)
           val fromJava = intercept[IllegalArgumentException](JavaQuickstart.fromJson(text))
           assertEquals(fromJava.getMessage, message)
+        case other => fail(s"expected an EncodeError.Normalization, got $other")
         }
     }
   }
