@@ -39,7 +39,7 @@ object Encoders {
       encodeArray(None, values, writer, 0, options)
     case JObj(fields) =>
       val writer = new StreamLineWriter(options.indent, out)
-      encodeObject(fields, writer, 0, options)
+      encodeRootObject(fields, writer, options)
     }
   }
 
@@ -54,10 +54,24 @@ object Encoders {
       writer.toString
     case JObj(fields) =>
       val writer = new LineWriter(options.indent)
-      encodeObject(fields, writer, 0, options)
+      encodeRootObject(fields, writer, options)
       writer.toString
     }
   }
+
+  private def encodeRootObject(
+      fields: VectorMap[String, JsonValue],
+      writer: EncodeLineWriter,
+      options: EncodeOptions,
+  ): Unit =
+    inferKeyedLayout(fields) match {
+    case Some(layout) =>
+      val header = formatTabularHeader(fields.size, None, layout, options.delimiter, isKeyed = true)
+      writer.push(0, header)
+      emitKeyedRows(fields, layout, writer, 1, options.delimiter)
+    case None =>
+      encodeObject(fields, writer, 0, options)
+    }
 
   /**
    * Encode a uniform tabular array under `key` from pre-formatted row tokens. Each token must
@@ -140,11 +154,13 @@ object Encoders {
       key: Option[String],
       layout: Vector[TabularField],
       delimiter: Delimiter,
+      isKeyed: Boolean = false,
   ): String = {
     val builder = new StringBuilder(64)
     key.foreach(k => builder.append(encodeKey(k)))
     builder.append('[')
     builder.append(length)
+    if (isKeyed) builder.append(':')
     delimiter match {
     case Delimiter.Tab   => builder.append('\t')
     case Delimiter.Pipe  => builder.append('|')
@@ -308,14 +324,39 @@ object Encoders {
   case JArray(values) =>
     encodeArray(Some(key), values, writer, depth, options, allowChildFolding)
   case JObj(obj) =>
-    writer match {
-    case sw: StreamLineWriter => sw.pushKeyOnly(depth, key)
-    case _                    => writer.push(depth, s"${encodeKey(key)}:")
-    }
-    if (obj.nonEmpty) {
-      encodeObject(obj, writer, depth + 1, options, allowChildFolding)
+    inferKeyedLayout(obj) match {
+    case Some(layout) =>
+      val header =
+        formatTabularHeader(obj.size, Some(key), layout, options.delimiter, isKeyed = true)
+      writer.push(depth, header)
+      emitKeyedRows(obj, layout, writer, depth + 1, options.delimiter)
+    case None =>
+      writer match {
+      case sw: StreamLineWriter => sw.pushKeyOnly(depth, key)
+      case _                    => writer.push(depth, s"${encodeKey(key)}:")
+      }
+      if (obj.nonEmpty) {
+        encodeObject(obj, writer, depth + 1, options, allowChildFolding)
+      }
     }
   }
+
+  private def inferKeyedLayout(
+      fields: VectorMap[String, JsonValue]
+  ): Option[Vector[TabularField]] =
+    if (fields.size < 2) None
+    else {
+      val iter = fields.valuesIterator
+      val objs = Vector.newBuilder[JObj]
+      var allObjs = true
+      while (allObjs && iter.hasNext) {
+        iter.next() match {
+        case obj: JObj => objs += obj
+        case _         => allObjs = false
+        }
+      }
+      if (!allObjs) None else TabularLayout.infer(objs.result())
+    }
 
   private def isArrayOfPrimitives(values: Vector[JsonValue]): Boolean =
     values.forall {
@@ -328,6 +369,19 @@ object Encoders {
       case JObj(_) => true
       case _       => false
     }
+
+  private def appendDelimitedCells(
+      sb: StringBuilder,
+      cells: Vector[JsonValue],
+      delimiter: Delimiter,
+  ): Unit = {
+    var i = 0
+    while (i < cells.length) {
+      if (i > 0) sb.append(delimiter.char)
+      sb.append(encodePrimitive(cells(i), delimiter))
+      i += 1
+    }
+  }
 
   private def emitTabularRows(
       rows: Vector[JObj],
@@ -343,16 +397,37 @@ object Encoders {
         case sw: StreamLineWriter =>
           sw.pushRowPrimitives(rowDepth, cells, delimiter)
         case _ =>
-          val estimatedSize = cells.length * 11
-          val sb = new StringBuilder(estimatedSize)
-          var i = 0
-          while (i < cells.length) {
-            if (i > 0) sb.append(delimiter.char)
-            sb.append(encodePrimitive(cells(i), delimiter))
-            i += 1
-          }
+          val sb = new StringBuilder(cells.length * 11)
+          appendDelimitedCells(sb, cells, delimiter)
           writer.push(rowDepth, sb.result())
         }
+    }
+  }
+
+  private def emitKeyedRows(
+      entries: VectorMap[String, JsonValue],
+      layout: Vector[TabularField],
+      writer: EncodeLineWriter,
+      rowDepth: Int,
+      delimiter: Delimiter,
+  ): Unit = {
+    entries.foreach {
+      case (entryKey, entryObj: JObj) =>
+        val cells = TabularLayout.extractRowCells(entryObj, layout)
+        writer match {
+        case sw: StreamLineWriter =>
+          sw.pushKeyedEntryRow(rowDepth, entryKey, cells, delimiter)
+        case _ =>
+          val sb = new StringBuilder(entryKey.length + 2 + cells.length * 11)
+          sb.append(encodeKey(entryKey))
+          sb.append(": ")
+          appendDelimitedCells(sb, cells, delimiter)
+          writer.push(rowDepth, sb.result())
+        }
+      case (entryKey, other) =>
+        throw new IllegalStateException(
+          s"Expected nested object for keyed entry '$entryKey', got $other"
+        )
     }
   }
 
@@ -508,8 +583,22 @@ object Encoders {
         writer.pushListItem(depth, header)
         encodeListItems(arr, writer, depth + 2, options, headAllow)
       case JObj(next) =>
-        writer.pushListItem(depth, s"${encodeKey(firstKey)}:")
-        encodeObject(next, writer, depth + 2, options, headAllow)
+        inferKeyedLayout(next) match {
+        case Some(layout) =>
+          val header =
+            formatTabularHeader(
+              next.size,
+              Some(firstKey),
+              layout,
+              options.delimiter,
+              isKeyed = true,
+            )
+          writer.pushListItem(depth, header)
+          emitKeyedRows(next, layout, writer, depth + 2, options.delimiter)
+        case None =>
+          writer.pushListItem(depth, s"${encodeKey(firstKey)}:")
+          encodeObject(next, writer, depth + 2, options, headAllow)
+        }
       }
       encodeEntries(prepared.iterator.drop(1), writer, depth + 1, options, allowFolding)
     }

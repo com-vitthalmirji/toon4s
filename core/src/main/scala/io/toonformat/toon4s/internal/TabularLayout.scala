@@ -35,6 +35,7 @@ final private[toon4s] case class ParsedTabularHeader(
     info: ArrayHeaderInfo,
     fields: Vector[TabularField],
     hasExplicitFields: Boolean,
+    isKeyed: Boolean = false,
 )
 
 private[toon4s] object TabularLayout {

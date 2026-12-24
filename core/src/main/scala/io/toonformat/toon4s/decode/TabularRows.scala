@@ -2,8 +2,13 @@ package io.toonformat.toon4s
 package decode
 
 import io.toonformat.toon4s.{Constants => C}
-import io.toonformat.toon4s.decode.parsers.{ArrayHeaderInfo, StringLiteralParser}
+import io.toonformat.toon4s.decode.parsers.{
+  ArrayHeaderInfo,
+  DelimitedValuesParser,
+  StringLiteralParser,
+}
 import io.toonformat.toon4s.error.DecodeError
+import io.toonformat.toon4s.internal.{ParsedTabularHeader, TabularLayout}
 
 /** Reads the rows of a table, with the same checks for [[Decoders]] and [[Streaming]]. */
 private[decode] object TabularRows {
@@ -38,6 +43,37 @@ private[decode] object TabularRows {
   case None       =>
     Validation.assertExpectedCount(count, header.length, "tabular rows")(options.strictness)
     None
+  }
+
+  /** Split and validate one keyed entry row per TOON 4.4 §9.5. */
+  def parseEntryRow(
+      line: ParsedLine,
+      header: ParsedTabularHeader,
+  ): (String, Vector[String]) = {
+    val colonIdx = StringLiteralParser.findUnquotedChar(line.content, C.Colon)
+    if (colonIdx < 0)
+      Scope.reject(line, "Expected an entry row with ':' in keyed tabular object")
+    val rawKey = trimAsciiSpaces(line.content.substring(0, colonIdx))
+    val entryKey = StringLiteralParser.parseStringLiteral(rawKey)
+    val cellsText = trimAsciiSpaces(line.content.substring(colonIdx + 1))
+    val values =
+      if (cellsText.isEmpty) Vector.empty
+      else DelimitedValuesParser.parseDelimitedValues(cellsText, header.info.delimiter)
+    val expectedWidth = TabularLayout.leafCount(header.fields)
+    if (values.length != expectedWidth)
+      throw DecodeError.Range(
+        s"Expected $expectedWidth keyed entry values, but got ${values.length}",
+        Some(Scope.location(line)),
+      )
+    (entryKey, values)
+  }
+
+  private def trimAsciiSpaces(s: String): String = {
+    var start = 0
+    var end = s.length
+    while (start < end && s.charAt(start) == C.Space) start += 1
+    while (end > start && s.charAt(end - 1) == C.Space) end -= 1
+    s.substring(start, end)
   }
 
   /** A line at row depth is a row unless a colon comes before its first delimiter. */

@@ -53,7 +53,11 @@ class MapKeyCollisionSpec extends FunSuite {
 
   test("the same name in two different maps is not a collision") {
     maps(1 -> Map("1" -> "inner"), 2 -> Map(1 -> "inner")).foreach {
-      map => assertEquals(Toon.encode(map), Right("\"1\":\n  \"1\": inner\n\"2\":\n  \"1\": inner"))
+      map =>
+        assertEquals(
+          Toon.encode(map),
+          Right("[2:]{\"1\"}:\n  \"1\": inner\n  \"2\": inner"),
+        )
     }
   }
 

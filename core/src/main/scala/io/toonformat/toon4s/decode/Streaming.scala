@@ -93,8 +93,8 @@ object Streaming {
           (Token.trim(line.content.substring(C.ListItemPrefix.length)), line.depth + 1)
         else (line.content, line.depth)
       Parser
-        .parseArrayHeaderLine(content, Delimiter.Comma, options.strictness == Strictness.Strict)
-        .collect { case (header, _) if header.fields.nonEmpty => header }
+        .parseTabularHeaderLine(content, Delimiter.Comma, options.strictness == Strictness.Strict)
+        .collect { case (parsed, _) if parsed.hasExplicitFields && !parsed.isKeyed => parsed.info }
         .map { header =>
           if (header.key.isEmpty && !isRoot)
             Scope.reject(line, "Only the root table can go without a key")
