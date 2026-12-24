@@ -671,6 +671,8 @@ object SparkToonError {
 
 Decode behavior notes:
 
+- `fromToon` and `fromToonDataset` read the rows from a root array of objects, or from the only array of objects inside
+  nested objects. An empty array gives no rows. A document with no such array, or with several, fails the Spark action.
 - String to numeric decode (`Int`, `Long`, `Double`) is strict; invalid values return `Left(ConversionError)`.
 - String to boolean accepts only `true/false`, `1/0`, `yes/no` (case-insensitive).
 - `MapType` decode converts map keys using the declared Spark key type.
