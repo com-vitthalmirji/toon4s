@@ -97,7 +97,7 @@ class EmptyArrayAndCellParitySpec extends ScalaCheckSuite {
         JArray(Vector(JString("[]"), JString("x"))),
       )
 
-      val tabInput = s"rows[2$hdrDelim]{left${sep}right}:\n  []${sep}ok\n  ok${sep}[]"
+      val tabInput = s"rows[2$hdrDelim]{left${sep}right}:\n  []${sep}ok\n  ok$sep[]"
       val tabExpected = JObj(
         VectorMap(
           "rows" -> JArray(
