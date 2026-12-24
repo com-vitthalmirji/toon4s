@@ -196,6 +196,8 @@ toon4s-cli --decode data.toon --strictness lenient -o roundtrip.json
 cat data.json | toon4s-cli --encode -
 ```
 
+Input has to be UTF-8. Other bytes are an error, from a file and from standard input.
+
 Available flags:
 
 | Flag                                      | Description                                                                   |
@@ -317,9 +319,10 @@ also: [Delimiters & headers](./SCALA-TOON-SPECIFICATION.md#delimiters--length-ma
 | `Option[A]`                                                              | `Some(a)` → encode `a`; `None` → `null`.                                                            |
 | `Either[L, R]`                                                           | Encoded as JSON-like objects (`{"Left": ...}`) via product encoding. Consider normalizing upstream. |
 | `Iterable`, `Iterator`, `Array`                                          | Encoded as TOON arrays, falling back to list syntax when not tabular.                               |
-| `Map[String, _]`, `VectorMap`                                            | Preserve insertion order; keys auto-quoted when needed.                                             |
+| `Map[String, _]`, `VectorMap`                                            | Preserve insertion order; keys auto-quoted when needed; two keys with the same text are an error.   |
 | `Product` (case classes / tuples)                                        | Converted through `productElementNames` + `productIterator`.                                        |
 | `Java time` (`Instant`, `ZonedDateTime`, etc.)                           | ISO‑8601 strings, UTC-normalized for deterministic prompts.                                         |
+| `java.sql.Date`, `java.sql.Time`                                         | Local ISO‑8601 values without a time zone: `2024-02-29`, `13:45:30`.                                |
 
 Preferred (Scala 3): typed APIs with type classes.
 
@@ -539,11 +542,11 @@ These are conscious design decisions:
 
 - **Numeric domain (spec sections 2 and 4)**: The core models numbers as arbitrary-precision `BigDecimal`, so decoding
   is lossless (the spec's recommended lossless-first policy) and no value is rounded through binary floating point.
-  Numbers are emitted in plain decimal across the entire finite range, including `|n| >= 1e21` and `|n| < 1e-6` where the
-  spec permits, but does not require, exponent notation. This is conformant and deterministic; it differs in form, not
-  value, from JavaScript-based encoders which use exponent outside that range. `NaN` and `+/-Infinity` normalize to
-  `null` (spec section 3). In the Spark integration the schema-aware decode path is lossless and large integers
-  round-trip exactly.
+  Zero and numbers with `1e-6 <= |n| < 1e21` are emitted in plain decimal, as the spec requires. Outside that range the
+  spec permits exponent notation, and the shorter form is used: `1e+1000` instead of 1001 digits, but an exact 30-digit
+  integer stays plain. Earlier versions always used plain decimal, so the text for such numbers changed, but not their
+  value. JSON output follows the same rule. `NaN` and `+/-Infinity` normalize to `null` (spec section 3). In the Spark
+  integration the schema-aware decode path is lossless and large integers round-trip exactly.
 
 - **No mutation**: Immutability with tailrec. Trade: ~20% throughput decrease. Gain: **zero race conditions, zero hidden
   state, composable functions**.

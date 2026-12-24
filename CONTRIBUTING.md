@@ -29,12 +29,23 @@ sbt scalafmtCheckAll +test          # +test covers both Scala 2.13 and 3.3
 
 ### Conformance fixtures
 
-`core/src/test/resources/conformance/{encode,decode}` holds JSON fixtures copied verbatim from the
-[TOON spec](https://github.com/toon-format/spec), and `ConformanceSuite` runs every one of them. Do not edit a
-fixture by hand: if behaviour should change, the change belongs in the spec first. To move to a newer spec
-revision, copy its `tests/fixtures/{encode,decode}` directories over ours, update `SPEC_REF` in
-`scripts/check-spec-fixtures-sync.sh`, and run the script, which clones the spec at that ref and fails on any
-difference:
+`core/src/test/resources` holds JSON fixtures copied verbatim from the
+[TOON spec](https://github.com/toon-format/spec), in one directory per spec version:
+
+| Directory         | Suite                    | Spec                                        |
+|-------------------|--------------------------|---------------------------------------------|
+| `conformance`     | `ConformanceSuite`       | 3.3, the version toon4s implements          |
+| `conformance-4.4` | `Toon44ConformanceSuite` | 4.4, with the open cases in a separate list |
+
+`sbt "core/testOnly *.ConformanceSuite"` runs only the 3.3 suite, and `*.Toon44ConformanceSuite` only the 4.4 one.
+
+`conformance-4.4-pending.txt` lists the 4.4 cases that toon4s doesn't support yet, each with the way it fails:
+`wrong value`, `no error` (an invalid document is accepted), the type of the error, like `syntax error`, or `exception`.
+When a change makes a case pass, or fail in another way, the suite fails until you update its line.
+
+Do not edit a fixture by hand: if behaviour should change, the change belongs in the spec first. To move to a newer spec
+revision, copy its `tests/fixtures/{encode,decode}` directories over ours, update the commit of that suite in
+`scripts/check-spec-fixtures-sync.sh`, and run the script, which clones the spec and fails on any difference:
 
 ```bash
 ./scripts/check-spec-fixtures-sync.sh

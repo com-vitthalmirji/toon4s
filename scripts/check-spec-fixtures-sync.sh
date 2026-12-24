@@ -4,7 +4,6 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SPEC_REPO_URL="${SPEC_REPO_URL:-https://github.com/toon-format/spec.git}"
-SPEC_REF="${SPEC_REF:-07161ccc84242a5571f14d33504fc0b4b84da0b2}"
 TMP_DIR="$(mktemp -d)"
 
 cleanup() {
@@ -12,20 +11,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "Checking conformance fixture sync against ${SPEC_REPO_URL}@${SPEC_REF}"
-git clone --quiet "$SPEC_REPO_URL" "$TMP_DIR/spec"
-git -C "$TMP_DIR/spec" checkout --quiet "$SPEC_REF"
+git clone --quiet --config core.autocrlf=false "$SPEC_REPO_URL" "$TMP_DIR/spec"
 
-check_pair() {
-  local fixture_kind="$1"
-  local spec_dir="$TMP_DIR/spec/tests/fixtures/$fixture_kind"
-  local local_dir="$ROOT_DIR/core/src/test/resources/conformance/$fixture_kind"
+# The fixtures in core/src/test/resources/<suite> must be the spec's at <ref>, byte for byte.
+check_suite() {
+  local suite="$1"
+  local ref="$2"
 
-  echo "Comparing $fixture_kind fixtures"
-  diff -ru --strip-trailing-cr "$spec_dir" "$local_dir"
+  echo "Comparing $suite fixtures with ${SPEC_REPO_URL}@${ref}"
+  git -C "$TMP_DIR/spec" checkout --quiet "$ref"
+  diff -ru "$TMP_DIR/spec/tests/fixtures" "$ROOT_DIR/core/src/test/resources/$suite"
 }
 
-check_pair "decode"
-check_pair "encode"
+# The one place that pins each suite's spec commit
+check_suite "conformance" "07161ccc84242a5571f14d33504fc0b4b84da0b2"     # TOON 3.3
+check_suite "conformance-4.4" "2a4e00291ff7e99d0343d7ba54a977f8c83bf227" # TOON 4.4
 
 echo "Conformance fixtures are in sync."

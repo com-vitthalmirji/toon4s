@@ -22,8 +22,6 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Verify conformance fixtures match spec
-        env:
-          SPEC_REF: 07161ccc84242a5571f14d33504fc0b4b84da0b2
         run: |
           chmod +x scripts/check-spec-fixtures-sync.sh
           ./scripts/check-spec-fixtures-sync.sh

@@ -1,5 +1,6 @@
 package io.toonformat.toon4s
 
+import java.io.StringWriter
 import java.util.{ArrayList, Arrays, Collections, LinkedHashMap, LinkedHashSet, Optional}
 
 import scala.collection.immutable.VectorMap
@@ -70,6 +71,58 @@ class JavaValuesSpec extends FunSuite {
     assertEquals(Normalize.toJson(java.math.BigInteger.valueOf(42)), JNumber(42))
     val huge = new java.math.BigInteger("123456789012345678901234567890")
     assertEquals(Normalize.toJson(huge), Normalize.toJson(BigInt(huge)))
+  }
+
+  test("a java.sql.Date is a local date and a java.sql.Time a local time") {
+    val values = ordered(
+      "date" -> java.sql.Date.valueOf("2024-02-29"),
+      "time" -> java.sql.Time.valueOf("13:45:30"),
+      "noon" -> java.sql.Time.valueOf("12:00:00"),
+    )
+    val expected = "date: 2024-02-29\ntime: \"13:45:30\"\nnoon: \"12:00:00\""
+    assertEquals(encode(values), Right(expected))
+
+    val fromJava = JToon4s.encode(values)
+    assert(fromJava.isSuccess, fromJava.toString)
+    assertEquals(fromJava.getValue, expected)
+
+    val out = new StringWriter()
+    assertEquals(Toon.encodeTo(values, out), Right(()))
+    assertEquals(out.toString, expected)
+  }
+
+  test("a java.sql.Time keeps its milliseconds, also before the epoch") {
+    def shifted(time: String, millis: Long) =
+      new java.sql.Time(java.sql.Time.valueOf(time).getTime + millis)
+    val dayBefore = -24L * 60 * 60 * 1000
+    List(
+      shifted("13:45:30", 123) -> "13:45:30.123",
+      shifted("13:45:30", 5) -> "13:45:30.005",
+      shifted("13:45:30", dayBefore + 123) -> "13:45:30.123",
+      shifted("00:00:00", dayBefore + 999) -> "00:00:00.999",
+    ).foreach {
+      case (time, expected) =>
+        assertEquals(Normalize.toJson(time), JString(expected))
+    }
+  }
+
+  test("SQL dates and times nested in Java collections and Scala values are local too") {
+    val days =
+      Arrays.asList(java.sql.Date.valueOf("2024-02-29"), java.sql.Date.valueOf("1969-12-31"))
+    assertEquals(encode(ordered("days" -> days)), Right("days[2]: 2024-02-29,1969-12-31"))
+    assertEquals(
+      Normalize.toJson(Map("at" -> Some(java.sql.Time.valueOf("00:00:00")))),
+      JObj(VectorMap("at" -> JString("00:00:00"))),
+    )
+  }
+
+  test("a java.sql.Timestamp and a java.util.Date stay instants") {
+    val millis = 1709214330123L
+    assertEquals(
+      Normalize.toJson(new java.sql.Timestamp(millis)),
+      JString("2024-02-29T13:45:30.123Z"),
+    )
+    assertEquals(Normalize.toJson(new java.util.Date(millis)), JString("2024-02-29T13:45:30.123Z"))
   }
 
   test("java.util.Optional is its value, or null when empty") {

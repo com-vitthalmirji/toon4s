@@ -10,6 +10,7 @@ import scala.collection.immutable.VectorMap
 import scala.util.Try
 
 import io.toonformat.toon4s.JsonValue._
+import io.toonformat.toon4s.error.EncodeError
 
 private[toon4s] object Normalize {
 
@@ -31,25 +32,13 @@ private[toon4s] object Normalize {
   case bd: BigDecimal          => JNumber(bd)
   case Some(v)                 => toJson(v)
   case None                    => JNull
-  case m: ScalaMap[_, _]       =>
-    val iter = m.iterator
-    if (!iter.hasNext) JObj(VectorMap.empty)
-    else {
-      val builder = VectorMap.newBuilder[String, JsonValue]
-      while (iter.hasNext) {
-        val (k, v) = iter.next()
-        builder.addOne(stringifyKey(k), toJson(v))
-      }
-      JObj(builder.result())
-    }
-  case set: collection.Set[_] =>
+  case m: ScalaMap[_, _]       => entriesToJObj(() => m.iterator)
+  case set: collection.Set[_]  =>
     iteratorToJArray(set.iterator)
   case array: Array[_] =>
     iteratorToJArray(array.iterator)
   case temporal: TemporalAccessor =>
     JString(formatTemporal(temporal))
-  case date: java.util.Date =>
-    JString(date.toInstant.toString)
   case it: Iterable[_] =>
     iteratorToJArray(it.iterator)
   case p: Product =>
@@ -65,8 +54,29 @@ private[toon4s] object Normalize {
     }
   case other =>
     JavaNormalize
-      .toJson(other)(toJson, stringifyKey, normalizeBigInt)
+      .toJson(other)(toJson, entriesToJObj, normalizeBigInt)
       .getOrElse(JString(String.valueOf(other)))
+  }
+
+  /**
+   * The entries of a Scala or Java map as an object, in their order. Keys become strings, so two
+   * keys of one map can end up with the same name, such as `1` and `"1"`. That is an error: an
+   * object holds one value per name, and the other would be lost.
+   */
+  private def entriesToJObj(entries: () => Iterator[(Any, Any)]): JObj = {
+    val builder = VectorMap.newBuilder[String, JsonValue]
+    val count = entries().foldLeft(0) {
+      case (n, (key, value)) =>
+        builder.addOne(stringifyKey(key) -> toJson(value))
+        n + 1
+    }
+    val fields = builder.result()
+    if (fields.size == count) JObj(fields)
+    else {
+      val names = entries().map { case (key, _) => stringifyKey(key) }.toVector
+      val repeated = names.diff(names.distinct).head
+      throw EncodeError.Normalization(s"Two keys of a map have the same name \"$repeated\"")
+    }
   }
 
   private def iteratorToJArray(iter: Iterator[_]): JArray = {

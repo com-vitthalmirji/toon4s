@@ -129,7 +129,7 @@ class CanonicalNumberSpec extends FunSuite {
     }
   }
 
-  test("very large numbers are expanded without exponent") {
+  test("large numbers are expanded without exponent") {
     val testCases = List(
       BigDecimal("1e10") -> "10000000000",
       BigDecimal("9.99e9") -> "9990000000",
@@ -148,11 +148,11 @@ class CanonicalNumberSpec extends FunSuite {
     }
   }
 
-  test("very small numbers are expanded without exponent") {
+  test("small numbers are expanded without exponent") {
     val testCases = List(
-      BigDecimal("1e-10") -> "0.0000000001",
+      BigDecimal("1e-6") -> "0.000001",
       BigDecimal("1.5e-5") -> "0.000015",
-      BigDecimal("9.99e-9") -> "0.00000000999",
+      BigDecimal("9.99e-4") -> "0.000999",
     )
 
     testCases.foreach {
@@ -272,7 +272,7 @@ class CanonicalNumberSpec extends FunSuite {
       BigDecimal("0.01") -> "0.01",
       BigDecimal("0.001") -> "0.001",
       BigDecimal("123.456789") -> "123.456789",
-      BigDecimal("0.0000001") -> "0.0000001",
+      BigDecimal("0.0000012345") -> "0.0000012345",
     )
 
     testCases.foreach {
@@ -287,26 +287,56 @@ class CanonicalNumberSpec extends FunSuite {
     }
   }
 
-  // Spec §2 v3.3: canonical-decimal MUST for n=0 or 1e-6 <= |n| < 1e21;
-  // outside that range encoders MAY use exponent. toon4s always uses plain decimal.
-  test("canonical-decimal range boundaries (spec §2 v3.3)") {
-    val mustBePlain = List(
-      BigDecimal("1e-6") -> "0.000001", // lower bound: MUST be plain
-      BigDecimal("9.99e20") -> "999000000000000000000", // near upper bound: MUST be plain
-    )
-    val mayBePlainOrExponent = List(
-      BigDecimal("1e-7") -> "0.0000001", // below range: toon4s uses plain
-      BigDecimal("1e21") -> "1000000000000000000000", // at/above upper bound: toon4s uses plain
-    )
-    (mustBePlain ++ mayBePlainOrExponent).foreach {
-      case (input, expected) =>
-        val json = JObj(VectorMap("n" -> JNumber(input)))
-        val encoded = Toon.encode(json).getOrElse("")
-        assert(encoded.contains(expected), s"$input: expected '$expected' in:\n$encoded")
-        assert(
-          !encoded.exists(c => c == 'e' || c == 'E'),
-          s"$input: toon4s must not emit exponent notation, got:\n$encoded",
-        )
+  private def encoded(n: BigDecimal): String =
+    Toon.encode(JObj(VectorMap("n" -> JNumber(n))))
+      .fold(err => fail(s"encode failed for n=$n: ${err.message}"), _.stripPrefix("n: "))
+
+  // Spec section 2: plain decimal is required for zero and for 1e-6 <= |n| < 1e21
+  test("the range where the spec requires plain decimal has no exponent") {
+    List(
+      "0" -> "0",
+      "0e1000" -> "0",
+      "1e-6" -> "0.000001",
+      "-1.5e-6" -> "-0.0000015",
+      "9.99e20" -> "999000000000000000000",
+      "999999999999999999999.9" -> "999999999999999999999.9",
+    ).foreach { case (input, expected) => assertEquals(encoded(BigDecimal(input)), expected) }
+  }
+
+  // Outside that range the spec permits an exponent, and recommends "e" with an explicit sign
+  test("outside that range the shorter of the exponent form and plain decimal is used") {
+    List(
+      "1e21" -> "1e+21",
+      "-1.5e22" -> "-1.5e+22",
+      "1e1000" -> "1e+1000",
+      "1e-7" -> "1e-7",
+      "-9.99e-9" -> "-9.99e-9",
+      "1e-1000" -> "1e-1000",
+      "123456789012345678901234567890" -> "123456789012345678901234567890",
+      "1234567890123456789012.5" -> "1234567890123456789012.5",
+      "1234567890123456789000" -> "1234567890123456789000",
+    ).foreach { case (input, expected) => assertEquals(encoded(BigDecimal(input)), expected) }
+  }
+
+  test("numbers with an extreme exponent keep their value") {
+    List("1e2147483647", "-12e2147483646", "1e-2147483647").foreach { input =>
+      val n = BigDecimal(input)
+      assert(encoded(n).length < 20, encoded(n).take(40))
+      assertEquals(Toon.decode(s"n: ${encoded(n)}"), Right(JObj(VectorMap("n" -> JNumber(n)))))
+    }
+  }
+
+  test("the exponent form is the same in every output, and decodes to the same value") {
+    List("1e21", "-2.5e300", "1e-7", "3.25e-40").map(BigDecimal(_)).foreach { n =>
+      val value =
+        JObj(VectorMap("n" -> JNumber(n), "row" -> JArray(Vector(JNumber(n), JNumber(n)))))
+      val text = s"n: ${encoded(n)}\nrow[2]: ${encoded(n)},${encoded(n)}"
+      val out = new java.io.StringWriter
+      assertEquals(Toon.encode(value), Right(text))
+      assertEquals(Toon.encodeTo(value, out).map(_ => out.toString), Right(text))
+      assertEquals(Toon.decode(text), Right(value))
+      assertEquals(json.SimpleJson.stringify(JNumber(n)), encoded(n))
+      assertEquals(json.SimpleJson.parse(json.SimpleJson.stringify(value)), value)
     }
   }
 
@@ -343,41 +373,6 @@ class CanonicalNumberSpec extends FunSuite {
               fail(s"Number should not have leading zeros: $line")
             }
         }
-    }
-  }
-
-  // Spec section 2 mandates plain form only for 1e-6 <= |n| < 1e21 and permits (but does not
-  // require) exponent notation outside that range. toon4s deliberately emits plain decimal across
-  // the whole finite range. This is conformant but an intentional choice: it differs in form (not
-  // value) from JS-based encoders, which use exponent outside the same range. These tests pin that
-  // choice so a regression toward exponent notation is caught.
-  test("numbers at or above 1e21 stay plain decimal, not exponent") {
-    val testCases = List(
-      BigDecimal("1e21") -> "1000000000000000000000",
-      BigDecimal("1e22") -> "10000000000000000000000",
-      BigDecimal("1.5e22") -> "15000000000000000000000",
-      BigDecimal("-1e21") -> "-1000000000000000000000",
-    )
-    testCases.foreach {
-      case (input, expected) =>
-        val encoded = Toon.encode(JObj(VectorMap("num" -> JNumber(input)))).getOrElse("")
-        assert(encoded.contains(expected), s"expected '$expected' in:\n$encoded")
-        assert(!encoded.contains('e') && !encoded.contains('E'), s"no exponent allowed:\n$encoded")
-    }
-  }
-
-  test("numbers below 1e-6 stay plain decimal, not exponent") {
-    val testCases = List(
-      BigDecimal("1e-7") -> "0.0000001",
-      BigDecimal("1e-8") -> "0.00000001",
-      BigDecimal("5e-7") -> "0.0000005",
-      BigDecimal("-1e-7") -> "-0.0000001",
-    )
-    testCases.foreach {
-      case (input, expected) =>
-        val encoded = Toon.encode(JObj(VectorMap("num" -> JNumber(input)))).getOrElse("")
-        assert(encoded.contains(expected), s"expected '$expected' in:\n$encoded")
-        assert(!encoded.contains('e') && !encoded.contains('E'), s"no exponent allowed:\n$encoded")
     }
   }
 

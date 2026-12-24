@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.9.6] - 2026-12-24
+
+
+### Bug fixes
+- reject input that is not valid UTF-8 (#154) ([`cffc5a7`](https://github.com/com-vitthalmirji/toon4s/commit/cffc5a79484c2210c0273894ddd373bcdb31537f)) by @Ayush21-AI
+- encode java.sql.Date and java.sql.Time as local values (#163) ([`09ecfda`](https://github.com/com-vitthalmirji/toon4s/commit/09ecfda3fa2c2f37559bfa8fe63d104d6a2f4844)) by @Ayush21-AI
+- use the exponent form when a number is shorter that way (#165) ([`ab94e55`](https://github.com/com-vitthalmirji/toon4s/commit/ab94e556a9a86386686c3960906c414e7f10b48b)) by @Ayush21-AI
+- reject map keys that become the same field name (#164) ([`6c57e3b`](https://github.com/com-vitthalmirji/toon4s/commit/6c57e3b2cb4db43a3ec2d120a71ab9f8c8908827)) by @Ayush21-AI
+
+
+
+### Documentation
+- update CHANGELOG.md for main [skip ci] ([`4e9d6bc`](https://github.com/com-vitthalmirji/toon4s/commit/4e9d6bcda6dc54c9b64c67eae61cc9358a42ad02)) by @github-actions[bot]
+
+
+
+### Performance
+- do not rebuild field indices of nested structs per row (#178) ([`98f86c6`](https://github.com/com-vitthalmirji/toon4s/commit/98f86c6a4cea070788d2a4113cb68e636b92615a)) by @Ayush21-AI
+
+
+
+### Tests
+- run the TOON 4.4 conformance fixtures (#147) ([`a3eb828`](https://github.com/com-vitthalmirji/toon4s/commit/a3eb828a40b08ad01bf0efebd81e235a71b2d103)) by @Ayush21-AI
+- record how pending 4.4 cases fail and compare field order (#147) ([`47d80a6`](https://github.com/com-vitthalmirji/toon4s/commit/47d80a6c3fff64c70af0168dffbd161def0034a8)) by @Ayush21-AI
+- record the error type of pending 4.4 cases (#147) ([`2cf04ec`](https://github.com/com-vitthalmirji/toon4s/commit/2cf04ecfed92a84e725b1fd3a8976cdc326dbe98)) by @Ayush21-AI
+- name the input when encoding fails (#165) ([`ebec9a1`](https://github.com/com-vitthalmirji/toon4s/commit/ebec9a13d8bdf8228ca396f40c30670485c6d870)) by @Ayush21-AI
+
+
 ## [0.9.5] - 2026-12-23
 
 

@@ -1,0 +1,150 @@
+wrong value: decode/arrays-nested/keeps every list item when the count mismatches in non-strict mode
+wrong value: decode/arrays-nested/parses an empty object as the first field of a list-item object
+wrong value: decode/arrays-nested/keeps list items under a legacy [0] header in non-strict mode
+syntax error: decode/arrays-primitive/decodes the inline element [] as a string, not an empty array
+wrong value: decode/arrays-primitive/keeps a header whose length exceeds integer range in non-strict mode
+syntax error: decode/arrays-tabular/parses nested field groups into nested objects
+syntax error: decode/arrays-tabular/parses sibling nested field groups by depth-first cell assignment, with a name repeated across levels
+syntax error: decode/arrays-tabular/parses nested field groups recursively without a depth cap
+syntax error: decode/arrays-tabular/parses nested field groups with the pipe delimiter
+syntax error: decode/arrays-tabular/matches braces outside quoted names only when parsing field entries
+syntax error: decode/arrays-tabular/parses quoted subfield names inside nested field groups
+syntax error: decode/arrays-tabular/applies last-write-wins for duplicate field names, bare or grouped, in non-strict mode
+wrong value: decode/arrays-tabular/keeps every row when the count mismatches in non-strict mode
+syntax error: decode/arrays-tabular/trims spaces around field names
+no error: decode/arrays-tabular/throws on a row with more cells than fields in non-strict mode
+syntax error: decode/arrays-tabular/ignores a brace inside a mid-name quote span in a field list
+header error: decode/blank-lines/accepts blank lines after list, tabular, and keyed scopes end, at root and in a nested object
+wrong value: decode/blank-lines/ignores blank lines between tabular rows and entry rows in non-strict mode
+header error: decode/blank-lines/accepts blank line between header and first entry row
+no error: decode/blank-lines/throws on a tab-only line, which is not blank
+range error: decode/comments/strips comment lines after the header and between tabular rows
+syntax error: decode/comments/strips comment line whose indentation is not a multiple of indentSize
+syntax error: decode/comments/strips outdented comment inside nested object scope without closing it
+range error: decode/comments/strips comment inside list array without counting as item
+syntax error: decode/comments/strips comment before root array header
+syntax error: decode/comments/strips comment containing an unterminated quote without unescaping
+syntax error: decode/comments/decodes comments and blank lines only to empty object
+wrong value: decode/comments/decodes a hash-leading root line as a comment, yielding an empty object
+no error: decode/comments/throws when a stripped hash-leading row breaks the declared count
+wrong value: decode/comments/strips a hash-leading row as a comment in non-strict mode
+syntax error: decode/comments/decodes tab-indented hash row as data in non-strict mode
+syntax error: decode/delimiters/matches a delimiter, colon, space, or comment marker followed by a combining mark as syntax
+wrong value: decode/indentation-errors/counts every tab and space of mixed indentation in non-strict mode
+no error: decode/indentation-errors/throws on depth jump of more than one level
+no error: decode/indentation-errors/throws on depth jump inside a nested object
+no error: decode/indentation-errors/throws on a field line indented under a bare hyphen
+no error: decode/indentation-errors/throws on a line indented one level under a primitive field
+no error: decode/indentation-errors/throws on over-indented line inside a nested object
+no error: decode/indentation-errors/throws on over-indented line after tabular rows
+no error: decode/indentation-errors/throws on an over-indented line under a primitive field in non-strict mode
+no error: decode/indentation-errors/throws on an over-indented line after tabular rows in non-strict mode
+no error: decode/indentation-errors/throws on an over-indented line after keyed entry rows in non-strict mode
+no error: decode/indentation-errors/throws on an indented first line
+wrong value: decode/indentation-errors/adopts the depth of a jumped first line in non-strict mode
+no error: decode/indentation-errors/throws on a line above the adopted depth in non-strict mode
+no error: decode/indentation-errors/throws on a line above the adopted entry depth in non-strict mode
+no error: decode/indentation-errors/throws on a line above the adopted row depth in non-strict mode
+no error: decode/indentation-errors/throws on an over-indented line under a primitive list item in non-strict mode
+no error: decode/indentation-errors/throws on a non-list-item line at item depth in non-strict mode
+no error: decode/indentation-errors/throws on an over-indented line under a list-item field in non-strict mode
+no error: decode/indentation-errors/throws on an over-indented line under a list-item inline array in non-strict mode
+no error: decode/indentation-errors/throws on a depth jump to the first tabular row
+no error: decode/indentation-errors/throws on a depth jump to the first list item
+header error: decode/objects-keyed/parses keyed tabular objects
+header error: decode/objects-keyed/parses a keyless keyed header as a root object
+header error: decode/objects-keyed/parses nested field groups in keyed headers
+header error: decode/objects-keyed/parses keyed headers with the pipe and tab delimiters
+header error: decode/objects-keyed/parses quoted entry keys
+header error: decode/objects-keyed/parses a quoted entry key containing a colon
+header error: decode/objects-keyed/treats a key-value line at the header's depth as a sibling after entries end
+header error: decode/objects-keyed/splits an entry row at its first unquoted colon before delimiter or header parsing
+header error: decode/objects-keyed/decodes the cell token [] as a string, not an empty array
+header error: decode/objects-keyed/accepts a declared entry count of zero
+header error: decode/objects-keyed/parses quoted cells containing the active delimiter
+header error: decode/objects-keyed/parses a keyed header on a hyphen line
+header error: decode/objects-keyed/ignores comment lines between entry rows
+wrong value: decode/objects-keyed/applies last-write-wins for duplicate entry keys in non-strict mode
+header error: decode/objects-keyed/accepts entry keys outside the encoder unquoted-key pattern
+no error: decode/objects-keyed/throws on an entry-depth line without a colon in non-strict mode
+no error: decode/objects-keyed/throws on an entry row with fewer cells than fields in non-strict mode
+wrong value: decode/objects-keyed/decodes every entry row whatever the declared count in non-strict mode
+syntax error: decode/objects/reads an NBSP before a quote, bracket segment, or nested field group as part of the name
+header error: decode/objects/materializes __proto__ entry key as an ordinary own key
+syntax error: decode/objects/parses a quoted key followed by spaces before the colon
+header error: decode/objects/parses an empty unquoted key as the empty key
+wrong value: decode/objects/parses a hyphen-leading line off item depth as a key-value line or a tabular row
+syntax error: decode/objects/parses keys whose closed mid-token quote span hides a colon or a bracket segment, or precedes one
+no error: decode/root-form/throws on trailing content after a root array
+no error: decode/root-form/throws on trailing content after a root array in non-strict mode
+no error: decode/root-form/throws on an indented root primitive in non-strict mode
+no error: decode/root-form/throws on an indented root array header
+wrong value: decode/root-form/parses a root primitive whose bracket segment and colon follow an unclosed quote
+no error: decode/root-form/throws on a whole document indented by one level in non-strict mode
+no error: decode/validation-errors/throws on duplicate sibling keys, one of them quoted, in strict mode
+no error: decode/validation-errors/throws on a header line with an unclosed bracket segment
+no error: decode/validation-errors/throws on a keyed header line without its colon in non-strict mode
+no error: decode/validation-errors/throws on bracket length with plus sign
+no error: decode/validation-errors/throws on a bracket length with a non-ASCII digit
+no error: decode/validation-errors/throws on whitespace between bracket segment and colon
+no error: decode/validation-errors/throws on whitespace between a field list and the header colon
+no error: decode/validation-errors/throws on empty field list
+no error: decode/validation-errors/throws on empty nested field group
+no error: decode/validation-errors/throws on unmatched brace in field list
+no error: decode/validation-errors/throws on an unmatched closing brace after a field list
+no error: decode/validation-errors/throws on duplicate field names at the same field-list level in strict mode
+no error: decode/validation-errors/throws on keyless array header in object field position
+no error: decode/validation-errors/throws on keyless array header in object field position in non-strict mode
+no error: decode/validation-errors/throws on keyless array header after a depth-0 field
+no error: decode/validation-errors/throws on keyless array header as a later field of a list-item object
+no error: decode/validation-errors/throws on keyless fields-bearing header as list item
+no error: decode/validation-errors/throws on keyless fields-bearing header as list item in non-strict mode
+no error: decode/validation-errors/throws on inline content after tabular header
+no error: decode/validation-errors/throws on a fields-bearing header with inline content in non-strict mode
+no error: decode/validation-errors/throws on a fields-bearing header with inline content after a list-item hyphen in non-strict mode
+no error: decode/validation-errors/throws on inline content after root tabular header
+no error: decode/validation-errors/throws on whitespace between a key and its bracket segment
+no error: decode/validation-errors/throws on a space before the bracket segment in non-strict mode
+no error: decode/validation-errors/throws on a tab between a key and its bracket segment
+no error: decode/validation-errors/throws on duplicate field names inside a nested field group
+no error: decode/validation-errors/throws on a bare token line inside an array scope in non-strict mode
+no error: decode/validation-errors/throws on a tab after a quoted value's closing quote
+no error: decode/validation-errors/throws on a key-value line at row depth inside a tabular array
+no error: decode/validation-errors/throws on a tab field list after a pipe delimiter symbol in non-strict mode
+no error: decode/validation-errors/throws on a pipe field list after a bracket segment without a delimiter symbol in non-strict mode
+no error: decode/validation-errors/throws on tabular rows at depth +1 under a list-item first-field header
+no error: decode/validation-errors/throws on an empty field entry
+no error: decode/validation-errors/throws on a space between a field name and its nested field group
+no error: decode/validation-errors/throws on a nested field group without a name
+no error: decode/validation-errors/throws on content after a nested field group in non-strict mode
+no error: decode/validation-errors/throws on a key-value line among tabular rows that breaks the declared count
+wrong value: decode/whitespace/keeps a leading NBSP and a trailing tab in unquoted values
+wrong value: decode/whitespace/preserves NBSP and tab around inline array tokens
+wrong value: decode/whitespace/keeps an NBSP or a tab around a key or field name
+wrong value: decode/whitespace/strips a leading byte-order mark
+wrong value: decode/whitespace/keeps a second carriage return before CRLF as content
+wrong value: decode/whitespace/keeps a byte-order mark after the document start as content
+syntax error: decode/whitespace/removes a byte-order mark before a comment line
+wrong value: encode/arrays-nested/quotes hash-leading string as list item
+wrong value: encode/arrays-objects/encodes a keyed-eligible object in a tabular column as a nested field group
+wrong value: encode/arrays-primitive/quotes hash-leading string in inline array
+wrong value: encode/arrays-tabular/quotes hash-leading string in tabular cell
+wrong value: encode/arrays-tabular/collapses a uniform nested object column into a nested field group
+wrong value: encode/arrays-tabular/collapses sibling nested field groups with depth-first row layout
+wrong value: encode/arrays-tabular/collapses nested field groups recursively without a depth cap
+wrong value: encode/arrays-tabular/uses the active delimiter inside nested field groups
+wrong value: encode/arrays-tabular/quotes subfield names inside nested field groups per key encoding
+wrong value: encode/objects-keyed/encodes objects of uniform objects in keyed tabular form
+wrong value: encode/objects-keyed/encodes an eligible root object with a keyless keyed header
+wrong value: encode/objects-keyed/collapses uniform nested object columns inside keyed headers
+wrong value: encode/objects-keyed/orders fields by the first entry value's encounter order
+wrong value: encode/objects-keyed/uses the active delimiter in keyed headers and entry-row cells
+wrong value: encode/objects-keyed/quotes entry keys per key encoding
+wrong value: encode/objects-keyed/quotes entry-row cells containing the active delimiter
+wrong value: encode/objects-keyed/emits a keyed header on the hyphen line when it is the first field of a list item
+wrong value: encode/objects/quotes hash-leading string in object field value
+wrong value: encode/primitives/escapes U+0004, U+0008, and U+000C via \uXXXX and keeps DEL, U+0085, and U+2028 literal in quoted strings
+wrong value: encode/primitives/quotes leading-plus numeric-like string
+wrong value: encode/primitives/quotes string starting with hash
+wrong value: encode/primitives/quotes a root string starting with U+FEFF
+wrong value: encode/primitives/quotes a delimiter, colon, hyphen, or number sign that a combining mark follows

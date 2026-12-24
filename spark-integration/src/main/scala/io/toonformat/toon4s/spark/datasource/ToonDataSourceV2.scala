@@ -1,7 +1,7 @@
 package io.toonformat.toon4s.spark.datasource
 
 import java.io.{BufferedReader, InputStreamReader}
-import java.nio.charset.StandardCharsets
+import java.nio.charset.{CharacterCodingException, StandardCharsets}
 import java.util
 
 import scala.annotation.tailrec
@@ -107,6 +107,12 @@ private[datasource] object ToonDataSourceV2 {
   }
 
   final case class CommitFailure(message: String) extends DataSourceError
+
+  final case class InvalidEncoding(path: String) extends DataSourceError {
+
+    override def message: String = s"TOON file is not valid UTF-8: $path"
+
+  }
 
   def toException(error: DataSourceError): IllegalArgumentException =
     new IllegalArgumentException(error.message)
@@ -239,7 +245,9 @@ final private[datasource] class ToonPartitionReaderFactory(conf: SerializableCon
 
     new PartitionReader[InternalRow] {
       private val stream = fs.open(path)
-      private val reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))
+      // A new decoder reports malformed input; passing the charset would replace it with U+FFFD
+      private val reader =
+        new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8.newDecoder()))
       private var consumed = false
       private var content = ""
 
@@ -248,7 +256,10 @@ final private[datasource] class ToonPartitionReaderFactory(conf: SerializableCon
           false
         } else {
           val sb = new StringBuilder
-          readLines(reader, sb, isFirstLine = true)
+          Try(readLines(reader, sb, isFirstLine = true)).recover {
+            case _: CharacterCodingException =>
+              ToonDataSourceV2.raise[Unit](ToonDataSourceV2.InvalidEncoding(path.toString))
+          }.get
           content = sb.result()
           consumed = true
           content.nonEmpty

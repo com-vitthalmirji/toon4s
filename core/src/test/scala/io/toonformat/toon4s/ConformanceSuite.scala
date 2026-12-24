@@ -1,221 +1,166 @@
 package io.toonformat.toon4s
 
-import java.nio.file.{Files, Path, Paths}
+import scala.collection.immutable.VectorMap
+import scala.io.Source
+import scala.util.{Failure, Success, Try, Using}
 
-import scala.jdk.CollectionConverters._
-import scala.util.Using
-
-import io.toonformat.toon4s.{
-  DecodeOptions,
-  Delimiter,
-  EncodeOptions,
-  KeyFolding,
-  PathExpansion,
-  Toon,
-}
-import io.toonformat.toon4s.JsonValue
 import io.toonformat.toon4s.JsonValue._
-import io.toonformat.toon4s.json.SimpleJson
-import munit.FunSuite
+import io.toonformat.toon4s.error.{DecodeError, EncodeError}
+import munit.FailException
 
-class ConformanceSuite extends FunSuite {
+/** The fixtures of TOON 3.3, the version toon4s implements. */
+class ConformanceSuite extends SpecFixtureSuite("conformance")
 
-  private val decodeFixtures = loadDecodeFixtures(resourcePath("conformance/decode"))
+/**
+ * The fixtures of TOON 4.4, which toon4s does not fully support yet: `conformance-4.4-pending.txt`
+ * lists the cases that are still open, and how they fail.
+ */
+class Toon44ConformanceSuite
+    extends SpecFixtureSuite("conformance-4.4", Toon44ConformanceSuite.pending) {
 
-  private val encodeFixtures = loadEncodeFixtures(resourcePath("conformance/encode"))
-
-  decodeFixtures.foreach {
-    case (fileBase, cases) =>
-      cases.foreach {
-        testCase =>
-          val displayName = s"decode/$fileBase/${testCase.name}"
-          test(displayName) {
-            val result = Toon.decode(testCase.input, testCase.options)
-            if (testCase.shouldError) assert(result.isLeft, s"Expected failure for $displayName")
-            else {
-              val expected =
-                testCase.expected.getOrElse(fail(s"Missing expected value for $displayName"))
-              result match {
-              case Right(actual) => assertEquals(actual, expected)
-              case Left(err)     => fail(s"Unexpected decode failure: ${err.message}")
-              }
-            }
-          }
-      }
+  test("all fixtures of the pinned spec commit are run") {
+    assertEquals(fileCount, 23)
+    assertEquals(caseNames.size, 564)
+    assertEquals(caseNames.distinct.size, 564)
   }
 
-  encodeFixtures.foreach {
-    case (fileBase, cases) =>
-      cases.foreach {
-        testCase =>
-          val displayName = s"encode/$fileBase/${testCase.name}"
-          test(displayName) {
-            val scalaValue = SimpleJson.toScala(testCase.input)
-            Toon
-              .encode(scalaValue, testCase.options)
-              .fold(
-                err => fail(s"Unexpected encode failure: ${err.message}"),
-                actual => assertEquals(actual, testCase.expected),
-              )
-          }
-      }
+  test("every pending case is a case of the suite") {
+    assertEquals(Toon44ConformanceSuite.pending.keySet.diff(caseNames.toSet), Set.empty[String])
   }
 
-  private case class DecodeCase(
-      name: String,
-      input: String,
-      expected: Option[JsonValue],
-      shouldError: Boolean,
-      options: DecodeOptions,
-  )
+  test("indentSize reaches the decode and the encode options") {
+    val options = JObj(VectorMap("indentSize" -> JNumber(4)))
+    assertEquals(parseDecodeOptions(options), DecodeOptions(indent = 4))
+    assertEquals(parseEncodeOptions(options), EncodeOptions(indent = 4))
+  }
 
-  private case class EncodeCase(
-      name: String,
-      input: JsonValue,
-      expected: String,
-      options: EncodeOptions,
-  )
+  test("a fixture option the harness does not know is an error") {
+    val options = JObj(VectorMap("indentation" -> JNumber(4)))
+    intercept[FailException](parseDecodeOptions(options))
+    intercept[FailException](parseEncodeOptions(options))
+  }
 
-  private def loadDecodeFixtures(dir: Path): Vector[(String, Vector[DecodeCase])] = {
-    listJsonFiles(dir).map {
-      path =>
-        val fixture = parseFixture(path)
-        val tests = extractTests(fixture)
-        val cases = tests.map {
-          testValue =>
-            val obj = asObject(testValue, s"test entry in ${path.getFileName}")
-            val name = asString(obj.get("name"), "name")
-            val input = asString(obj.get("input"), "input")
-            val expectedOpt = obj.get("expected").map(identity)
-            val shouldError = obj.get("shouldError").exists(asBoolean(_, "shouldError"))
-            val options = obj.get("options").map(parseDecodeOptions).getOrElse(DecodeOptions())
-            DecodeCase(name, input, expectedOpt, shouldError, options)
-        }
-        path.getFileName.toString.stripSuffix(".json") -> cases
+  test("a fixture option that is not an Int is an error") {
+    List("2.5", "4294967298", "-2147483649").foreach { number =>
+      val options = JObj(VectorMap("indentSize" -> JNumber(BigDecimal(number))))
+      intercept[FailException](parseDecodeOptions(options))
+      intercept[FailException](parseEncodeOptions(options))
     }
   }
 
-  private def loadEncodeFixtures(dir: Path): Vector[(String, Vector[EncodeCase])] = {
-    listJsonFiles(dir).map {
-      path =>
-        val fixture = parseFixture(path)
-        val tests = extractTests(fixture)
-        val cases = tests.map {
-          testValue =>
-            val obj = asObject(testValue, s"test entry in ${path.getFileName}")
-            val name = asString(obj.get("name"), "name")
-            val inputAst = obj.getOrElse("input", fail(s"Missing input in $name"))
-            val expected = asString(obj.get("expected"), "expected")
-            val options = obj.get("options").map(parseEncodeOptions).getOrElse(EncodeOptions())
-            EncodeCase(name, inputAst, expected, options)
-        }
-        path.getFileName.toString.stripSuffix(".json") -> cases
+  test("each way to fail has its own kind") {
+    def kind(input: String, expected: Option[JsonValue]) =
+      FixtureFailure.ofDecode(Success(Toon.decode(input)), expected).map(_.kind)
+    val one = JObj(VectorMap("a" -> JNumber(1)))
+    assertEquals(kind("a: 1", Some(one)), None)
+    assertEquals(kind("a: 2", Some(one)), Some(FailureKind.WrongValue))
+    assertEquals(kind("a: \"x", Some(one)), Some(FailureKind.SyntaxError))
+    assertEquals(kind("a: 1", None), Some(FailureKind.NoError))
+    assertEquals(kind("a: \"x", None), None)
+
+    val crash = Failure(new IllegalStateException("boom"))
+    val wrapped = Success(Left(DecodeError.Unexpected("boom")))
+    List(Some(one), None).foreach { expected =>
+      assertEquals(FixtureFailure.ofDecode(crash, expected).map(_.kind), Some(FailureKind.Crashed))
+      assertEquals(
+        FixtureFailure.ofDecode(wrapped, expected).map(_.kind),
+        Some(FailureKind.Crashed),
+      )
     }
   }
 
-  private def parseFixture(path: Path): JsonValue = {
-    val content = Files.readString(path)
-    SimpleJson.parse(content)
-  }
-
-  private def extractTests(fixture: JsonValue): Vector[JsonValue] = {
-    val obj = asObject(fixture, "fixture root")
-    val testsValue = obj.getOrElse("tests", fail("Fixture missing tests array"))
-    asArray(testsValue, "tests array")
-  }
-
-  private def parseDecodeOptions(value: JsonValue): DecodeOptions = {
-    val obj = asObject(value, "decode options")
-    val indent = obj.get("indent").map(asInt(_, "indent"))
-    val strict = obj.get("strict").map(asBoolean(_, "strict"))
-    val strictness = if (strict.getOrElse(true)) Strictness.Strict else Strictness.Lenient
-    val expand = obj
-      .get("expandPaths")
-      .map(v => asString(Some(v), "expandPaths"))
-      .map(parseExpandPaths)
-      .getOrElse(PathExpansion.Off)
-    DecodeOptions(indent = indent.getOrElse(2), strictness = strictness, expandPaths = expand)
-  }
-
-  private def parseEncodeOptions(value: JsonValue): EncodeOptions = {
-    val obj = asObject(value, "encode options")
-    val indentOpt = obj.get("indent").map(asInt(_, "indent"))
-    val delimiter = obj
-      .get("delimiter")
-      .map(v => asString(Some(v), "delimiter"))
-      .map(parseDelimiter)
-      .getOrElse(Delimiter.Comma)
-    val keyFolding = obj
-      .get("keyFolding")
-      .map(v => asString(Some(v), "keyFolding"))
-      .map(parseKeyFolding)
-      .getOrElse(KeyFolding.Off)
-    val flattenDepth = obj.get("flattenDepth").map(asInt(_, "flattenDepth")).getOrElse(Int.MaxValue)
-    EncodeOptions(
-      indent = indentOpt.getOrElse(2),
-      delimiter = delimiter,
-      keyFolding = keyFolding,
-      flattenDepth = flattenDepth,
+  test("an encode error and a crash inside Toon.encode are the same kind") {
+    def kind(value: => Any, expected: String) =
+      FixtureFailure.ofEncode(Try(Toon.encode(value)), expected).map(_.kind)
+    assertEquals(kind(Vector(1), "[1]: 1"), None)
+    assertEquals(kind(Vector(1), "[1]: 2"), Some(FailureKind.WrongValue))
+    assertEquals(
+      FixtureFailure.ofEncode(Success(Left(EncodeError.Normalization("bad"))), "").map(_.kind),
+      Some(FailureKind.EncodeFailure),
     )
+    def crash = throw new IllegalStateException("boom")
+    assertEquals(kind(LazyList.continually(crash), ""), Some(FailureKind.EncodeFailure))
+    // Outside of Toon.encode, for example while the input is read
+    assertEquals(kind(crash, ""), Some(FailureKind.Crashed))
   }
 
-  private def parseDelimiter(value: String): Delimiter = value match {
-  case "\t"  => Delimiter.Tab
-  case "|"   => Delimiter.Pipe
-  case ","   => Delimiter.Comma
-  case other => throw new IllegalArgumentException(s"Unsupported delimiter: '$other'")
+  test("a pending case must keep failing, and in the same way") {
+    val wrongValue = Some(FixtureFailure(FailureKind.WrongValue, "detail"))
+    assertOutcome("case", wrongValue, Some(FailureKind.WrongValue))
+    intercept[FailException](assertOutcome("case", wrongValue, None))
+    intercept[FailException](assertOutcome("case", None, Some(FailureKind.WrongValue)))
+    List(FailureKind.SyntaxError, FailureKind.Crashed, FailureKind.NoError).foreach { other =>
+      val changed = Some(FixtureFailure(other, "detail"))
+      val error = intercept[FailException] {
+        assertOutcome("case", changed, Some(FailureKind.WrongValue))
+      }
+      assert(error.getMessage.contains(s"pending as 'wrong value', but it is '${other.label}'"))
+    }
   }
 
-  private def parseKeyFolding(value: String): KeyFolding = value.toLowerCase match {
-  case "safe" => KeyFolding.Safe
-  case "off"  => KeyFolding.Off
-  case other  => throw new IllegalArgumentException(s"Unsupported keyFolding: '$other'")
+  test("a pending decode error must keep its type") {
+    val errors = List[(DecodeError, FailureKind)](
+      DecodeError.Syntax("x") -> FailureKind.SyntaxError,
+      DecodeError.Range("x") -> FailureKind.RangeError,
+      DecodeError.InvalidHeader("x") -> FailureKind.HeaderError,
+      DecodeError.Mapping("x") -> FailureKind.MappingError,
+    )
+    for {
+      (error, kind) <- errors
+      (_, pending) <- errors
+    } {
+      val failure = FixtureFailure.ofDecode(Success(Left(error)), Some(JNull))
+      if (kind == pending) assertOutcome("case", failure, Some(pending))
+      else intercept[FailException](assertOutcome("case", failure, Some(pending)))
+    }
   }
 
-  private def parseExpandPaths(value: String): PathExpansion = value.toLowerCase match {
-  case "safe" => PathExpansion.Safe
-  case "off"  => PathExpansion.Off
-  case other  => throw new IllegalArgumentException(s"Unsupported expandPaths: '$other'")
+  test("the pending list rejects a repeated case and an unknown kind of failure") {
+    val name = "decode/objects/a: b"
+    assertEquals(
+      FailureKind.parsePending(List(s"no error: $name", "")),
+      Map[String, FailureKind](name -> FailureKind.NoError),
+    )
+    List("no error", "wrong value").foreach { second =>
+      intercept[IllegalArgumentException] {
+        FailureKind.parsePending(List(s"no error: $name", s"$second: $name"))
+      }
+    }
+    intercept[IllegalArgumentException](FailureKind.parsePending(List(s"other: $name")))
+    intercept[IllegalArgumentException](FailureKind.parsePending(List(name)))
   }
 
-  private def asObject(value: JsonValue, context: String): Map[String, JsonValue] = value match {
-  case JObj(fields) => fields
-  case other        => fail(s"Expected object for $context but found $other")
+  test("fields in another order are a wrong value, at any depth") {
+    val ab = JObj(VectorMap("a" -> JNumber(1), "b" -> JNumber(2)))
+    val ba = JObj(VectorMap("b" -> JNumber(2), "a" -> JNumber(1)))
+    assertEquals(ab, ba)
+    List[JsonValue => JsonValue](
+      identity,
+      v => JArray(Vector(JNull, v)),
+      v => JObj(VectorMap("x" -> JArray(Vector(JObj(VectorMap("y" -> v)))))),
+    ).foreach { nest =>
+      def failure(actual: JsonValue) =
+        FixtureFailure.ofDecode(Success(Right(nest(actual))), Some(nest(ab))).map(_.kind)
+      assertEquals(failure(ab), None)
+      assertEquals(failure(ba), Some(FailureKind.WrongValue))
+    }
   }
 
-  private def asArray(value: JsonValue, context: String): Vector[JsonValue] = value match {
-  case JArray(values) => values
-  case other          => fail(s"Expected array for $context but found $other")
+  test("values that are nested very deeply can be compared") {
+    def nested(leaf: JsonValue) = (1 to 100000).foldLeft(leaf) {
+      (value, _) => JArray(Vector(JObj(VectorMap("x" -> value))))
+    }
+    assert(FixtureFailure.sameInOrder(nested(JNumber(1)), nested(JNumber(1))))
+    assert(!FixtureFailure.sameInOrder(nested(JNumber(1)), nested(JNumber(2))))
   }
 
-  private def asString(value: Option[JsonValue], context: String): String = value match {
-  case Some(JString(v)) => v
-  case Some(other)      => fail(s"Expected string for $context but found $other")
-  case None             => fail(s"Missing $context")
-  }
+}
 
-  private def asBoolean(value: JsonValue, context: String): Boolean = value match {
-  case JBool(b) => b
-  case other    => fail(s"Expected boolean for $context but found $other")
-  }
+object Toon44ConformanceSuite {
 
-  private def asInt(value: JsonValue, context: String): Int = value match {
-  case JNumber(n) => n.toInt
-  case other      => fail(s"Expected number for $context but found $other")
-  }
-
-  private def resourcePath(name: String): Path = {
-    val url = Option(getClass.getClassLoader.getResource(name))
-      .getOrElse(fail(s"Missing resource directory: $name"))
-    Paths.get(url.toURI)
-  }
-
-  private def listJsonFiles(dir: Path): Vector[Path] =
-    Using.resource(Files.list(dir)) {
-      _.iterator().asScala
-        .filter(_.getFileName.toString.endsWith(".json"))
-        .toVector
-        .sortBy(_.getFileName.toString)
+  private val pending: Map[String, FailureKind] =
+    Using.resource(Source.fromResource("conformance-4.4-pending.txt")(scala.io.Codec.UTF8)) {
+      source => FailureKind.parsePending(source.getLines().toVector)
     }
 
 }

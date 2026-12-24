@@ -958,7 +958,7 @@ object SparkToonOps {
   private def jsonCharCount(value: JsonValue): Long = value match {
   case JsonValue.JNull          => 4L
   case JsonValue.JBool(b)       => if (b) 4L else 5L
-  case JsonValue.JNumber(n)     => n.bigDecimal.stripTrailingZeros.toPlainString.length.toLong
+  case JsonValue.JNumber(n)     => Primitives.formatBigDecimal(n).length.toLong
   case JsonValue.JString(s)     => s.length.toLong + 2L
   case JsonValue.JArray(values) =>
     if (values.isEmpty) 2L
