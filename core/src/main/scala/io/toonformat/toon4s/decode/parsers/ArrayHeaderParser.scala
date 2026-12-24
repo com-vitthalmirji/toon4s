@@ -2,8 +2,11 @@ package io.toonformat.toon4s
 package decode
 package parsers
 
+import scala.annotation.tailrec
+
 import io.toonformat.toon4s.{Constants => C, Delimiter}
 import io.toonformat.toon4s.error.DecodeError
+import io.toonformat.toon4s.internal.{ParsedTabularHeader, TabularField, TabularLayout}
 
 /**
  * Parser for TOON array headers.
@@ -68,11 +71,42 @@ object ArrayHeaderParser {
    * // None
    *   }}}
    */
+  final private case class FieldLevel(
+      built: Vector[TabularField],
+      seen: Set[String],
+      groupName: String,
+      groupQuoted: Boolean,
+  )
+
+  sealed private trait FieldParseState
+
+  final private case class ReadField(
+      pos: Int,
+      built: Vector[TabularField],
+      seen: Set[String],
+      parents: List[FieldLevel],
+  ) extends FieldParseState
+
+  final private case class CloseGroup(
+      completed: Vector[TabularField],
+      pos: Int,
+      parents: List[FieldLevel],
+  ) extends FieldParseState
+
   def parseArrayHeaderLine(
       content: String,
       defaultDelim: Delimiter,
       isStrict: Boolean = false,
-  ): Option[(ArrayHeaderInfo, Option[String])] = {
+  ): Option[(ArrayHeaderInfo, Option[String])] =
+    parseHeaderLine(content, defaultDelim, isStrict).map {
+      case (parsed, inline) => parsed.info -> inline
+    }
+
+  private[toon4s] def parseHeaderLine(
+      content: String,
+      defaultDelim: Delimiter,
+      isStrict: Boolean = false,
+  ): Option[(ParsedTabularHeader, Option[String])] = {
     val open = bracketStart(content)
     if (open < 0) None
     else {
@@ -88,11 +122,13 @@ object ArrayHeaderParser {
       case (Left(message), _)                                  => malformed(message)
       case (Right((length, delimiter)), C.Colon | C.OpenBrace) =>
         val key = parseHeaderKey(content.substring(0, open))
-        val (fields, colon) = parseFieldList(content, close + 1, delimiter, isStrict)
+        val (fieldTree, hasExplicitFields, colon) =
+          parseFieldList(content, close + 1, delimiter, isStrict)
         val inline = Some(content.substring(colon + 1).trim).filter(_.nonEmpty)
-        if (fields.nonEmpty && inline.nonEmpty)
+        if (hasExplicitFields && inline.nonEmpty)
           malformed("A header with a field list cannot have values on the same line")
-        Some(ArrayHeaderInfo(key, length, delimiter, fields) -> inline)
+        val info = ArrayHeaderInfo(key, length, delimiter, TabularLayout.leafNames(fieldTree))
+        Some(ParsedTabularHeader(info, fieldTree, hasExplicitFields) -> inline)
       case (_, C.Space | C.Tab) =>
         malformed("Whitespace after the bracket segment is not allowed")
       case _ if isStrict =>
@@ -120,47 +156,136 @@ object ArrayHeaderParser {
       malformed("Whitespace between a key and its bracket segment is not allowed")
     else Some(StringLiteralParser.parseStringLiteral(token))
 
+  private def skipSpaces(content: String, start: Int): Int = {
+    var i = start
+    while (i < content.length && content.charAt(i) == C.Space) i += 1
+    i
+  }
+
+  private def isOtherDelimiter(ch: Char, active: Delimiter): Boolean =
+    (ch == C.Comma || ch == C.Tab || ch == C.Pipe) && ch != active.char
+
+  private def decodeFieldName(raw: String): (String, Boolean) =
+    (StringLiteralParser.parseStringLiteral(raw), raw.charAt(0) == C.DQuote)
+
   /**
-   * Parse the field list, if there is one.
+   * Parse the field list (with arbitrary nested field groups), if there is one.
    *
    * @return
-   *   The field names, and the position of the colon that ends the header
+   *   The field tree, whether a `{...}` segment was present, and the position of the colon
    */
   private def parseFieldList(
       content: String,
       start: Int,
       delimiter: Delimiter,
       isStrict: Boolean,
-  ): (List[String], Int) =
-    if (content.charAt(start) != C.OpenBrace) (Nil, start)
+  ): (Vector[TabularField], Boolean, Int) =
+    if (content.charAt(start) != C.OpenBrace) (Vector.empty, false, start)
     else {
-      val list = content.substring(start + 1)
-      val end = StringLiteralParser.findFirstUnquoted(list, C.OpenBrace, C.CloseBrace)
-      if (end < 0) malformed("The field list is not closed")
-      if (list.charAt(end) == C.OpenBrace) malformed("Nested field groups are not supported")
-      if (!list.startsWith(":", end + 1)) malformed("Expected a colon after the field list")
-      (parseFieldNames(list.substring(0, end), delimiter, isStrict), start + 1 + end + 1)
-    }
+      val len = content.length
+      val delimChar = delimiter.char
 
-  private def parseFieldNames(
-      segment: String,
-      delimiter: Delimiter,
-      isStrict: Boolean,
-  ): List[String] = {
-    val otherDelimiters =
-      List(Delimiter.Comma, Delimiter.Tab, Delimiter.Pipe).filter(_ != delimiter)
-    if (otherDelimiters.exists(d => StringLiteralParser.findUnquotedChar(segment, d.char) >= 0))
-      malformed(
-        "Delimiter mismatch: bracket and field-list segments must use the same delimiter"
-      )
-    val tokens = DelimitedValuesParser.parseDelimitedValues(segment, delimiter)
-    if (tokens.isEmpty || tokens.exists(_.isEmpty))
-      malformed("A field list needs a name in every place")
-    val names = tokens.map(StringLiteralParser.parseStringLiteral).toList
-    if (isStrict && names.distinct.size != names.size)
-      malformed(s"Duplicate field name '${names.diff(names.distinct).head}' in the field list")
-    names
-  }
+      def checkUnique(seen: Set[String], name: String): Unit =
+        if (isStrict && seen.contains(name))
+          malformed(s"Duplicate field name '$name' in the field list")
+
+      @tailrec
+      def step(state: FieldParseState): (Vector[TabularField], Int) = state match {
+      case ReadField(rawPos, built, seen, parents) =>
+        val pos = skipSpaces(content, rawPos)
+        if (pos >= len) malformed("The field list is not closed")
+        val ch = content.charAt(pos)
+        if (ch == C.CloseBrace || ch == delimChar)
+          malformed("A field list needs a name in every place")
+        else if (ch == C.OpenBrace)
+          malformed("Field group must have a field name before '{'")
+        else if (isOtherDelimiter(ch, delimiter))
+          malformed(
+            "Delimiter mismatch: bracket and field-list segments must use the same delimiter"
+          )
+        else {
+          var i = pos
+          var inQuotes = false
+          var escaped = false
+          var done = false
+          var tokenEnd = -1
+          var sep: Char = '\u0000'
+          while (i < len && !done) {
+            val cur = content.charAt(i)
+            if (inQuotes) {
+              if (escaped) escaped = false
+              else if (cur == C.Backslash) escaped = true
+              else if (cur == C.DQuote) inQuotes = false
+            } else {
+              if (cur == C.DQuote) inQuotes = true
+              else if (cur == delimChar || cur == C.OpenBrace || cur == C.CloseBrace) {
+                done = true
+                tokenEnd = i
+                sep = cur
+              } else if (isOtherDelimiter(cur, delimiter)) {
+                malformed(
+                  "Delimiter mismatch: bracket and field-list segments must use the same delimiter"
+                )
+              }
+            }
+            i += 1
+          }
+          if (!done) {
+            if (inQuotes) throw DecodeError.Syntax("Unterminated quoted field name in array header")
+            else malformed("The field list is not closed")
+          }
+
+          if (sep == C.OpenBrace) {
+            if (content.charAt(tokenEnd - 1) == C.Space)
+              malformed("Whitespace between a field name and its nested field group is not allowed")
+            val rawSlice = content.substring(pos, tokenEnd)
+            val (fieldName, isQuoted) = decodeFieldName(rawSlice)
+            checkUnique(seen, fieldName)
+            val level = FieldLevel(built, seen + fieldName, fieldName, isQuoted)
+            step(ReadField(tokenEnd + 1, Vector.empty, Set.empty, level :: parents))
+          } else {
+            var trimEnd = tokenEnd
+            while (trimEnd > pos && content.charAt(trimEnd - 1) == C.Space) trimEnd -= 1
+            val rawSlice = content.substring(pos, trimEnd)
+            val (fieldName, isQuoted) = decodeFieldName(rawSlice)
+            checkUnique(seen, fieldName)
+            val nextBuilt = built :+ TabularField.Leaf(fieldName, isQuoted)
+            val nextSeen = seen + fieldName
+            if (sep == delimChar)
+              step(ReadField(tokenEnd + 1, nextBuilt, nextSeen, parents))
+            else
+              step(CloseGroup(nextBuilt, tokenEnd + 1, parents))
+          }
+        }
+
+      case CloseGroup(completed, afterClosePos, parents) =>
+        parents match {
+        case Nil =>
+          (completed, afterClosePos)
+        case FieldLevel(pBuilt, pSeen, groupName, groupQuoted) :: rest =>
+          val group = TabularField.Group(groupName, completed, groupQuoted)
+          val nextPBuilt = pBuilt :+ group
+          val nextPos = skipSpaces(content, afterClosePos)
+          if (nextPos >= len) malformed("The field list is not closed")
+          val ch = content.charAt(nextPos)
+          if (ch == delimChar)
+            step(ReadField(nextPos + 1, nextPBuilt, pSeen, rest))
+          else if (ch == C.CloseBrace)
+            step(CloseGroup(nextPBuilt, nextPos + 1, rest))
+          else if (isOtherDelimiter(ch, delimiter))
+            malformed(
+              "Delimiter mismatch: bracket and field-list segments must use the same delimiter"
+            )
+          else
+            malformed(s"Unexpected character '$ch' after nested field group '$groupName'")
+        }
+      }
+
+      val (tree, afterBrace) = step(ReadField(start + 1, Vector.empty, Set.empty, Nil))
+      if (afterBrace >= len || content.charAt(afterBrace) != C.Colon)
+        malformed("Expected a colon after the field list")
+      (tree, true, afterBrace)
+    }
 
   /**
    * Parse the bracket segment to extract length and delimiter.

@@ -224,11 +224,7 @@ object Toon {
       in: java.io.Reader,
       options: DecodeOptions = DecodeOptions(),
   ): DecodeResult[JsonValue] =
-    Try {
-      val isStrict = options.strictness == Strictness.Strict
-      val scan = io.toonformat.toon4s.decode.Scanner.toParsedLines(in, options.indent, isStrict)
-      Decoders.decodeScan(scan, options)
-    }.toEither.left.map {
+    Try(Decoders.decode(in, options)).toEither.left.map {
       case err: DecodeError => err
       case other            => DecodeError.Unexpected(other.getMessage)
     }

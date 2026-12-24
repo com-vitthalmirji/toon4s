@@ -1,11 +1,4 @@
 syntax error: decode/arrays-primitive/decodes the inline element [] as a string, not an empty array
-header error: decode/arrays-tabular/parses nested field groups into nested objects
-header error: decode/arrays-tabular/parses sibling nested field groups by depth-first cell assignment, with a name repeated across levels
-header error: decode/arrays-tabular/parses nested field groups recursively without a depth cap
-header error: decode/arrays-tabular/parses nested field groups with the pipe delimiter
-header error: decode/arrays-tabular/parses quoted subfield names inside nested field groups
-header error: decode/arrays-tabular/applies last-write-wins for duplicate field names, bare or grouped, in non-strict mode
-header error: decode/arrays-tabular/trims spaces around field names
 header error: decode/blank-lines/accepts blank lines after list, tabular, and keyed scopes end, at root and in a nested object
 header error: decode/blank-lines/ignores blank lines between tabular rows and entry rows in non-strict mode
 header error: decode/blank-lines/accepts blank line between header and first entry row
@@ -37,7 +30,6 @@ header error: decode/objects-keyed/ignores comment lines between entry rows
 header error: decode/objects-keyed/applies last-write-wins for duplicate entry keys in non-strict mode
 header error: decode/objects-keyed/accepts entry keys outside the encoder unquoted-key pattern
 header error: decode/objects-keyed/decodes every entry row whatever the declared count in non-strict mode
-header error: decode/objects/reads an NBSP before a quote, bracket segment, or nested field group as part of the name
 header error: decode/objects/materializes __proto__ entry key as an ordinary own key
 syntax error: decode/objects/parses a quoted key followed by spaces before the colon
 header error: decode/objects/parses an empty unquoted key as the empty key
@@ -50,14 +42,8 @@ wrong value: decode/whitespace/keeps a second carriage return before CRLF as con
 wrong value: decode/whitespace/keeps a byte-order mark after the document start as content
 syntax error: decode/whitespace/removes a byte-order mark before a comment line
 wrong value: encode/arrays-nested/quotes hash-leading string as list item
-wrong value: encode/arrays-objects/encodes a keyed-eligible object in a tabular column as a nested field group
 wrong value: encode/arrays-primitive/quotes hash-leading string in inline array
 wrong value: encode/arrays-tabular/quotes hash-leading string in tabular cell
-wrong value: encode/arrays-tabular/collapses a uniform nested object column into a nested field group
-wrong value: encode/arrays-tabular/collapses sibling nested field groups with depth-first row layout
-wrong value: encode/arrays-tabular/collapses nested field groups recursively without a depth cap
-wrong value: encode/arrays-tabular/uses the active delimiter inside nested field groups
-wrong value: encode/arrays-tabular/quotes subfield names inside nested field groups per key encoding
 wrong value: encode/objects-keyed/encodes objects of uniform objects in keyed tabular form
 wrong value: encode/objects-keyed/encodes an eligible root object with a keyless keyed header
 wrong value: encode/objects-keyed/collapses uniform nested object columns inside keyed headers

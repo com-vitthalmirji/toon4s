@@ -8,6 +8,7 @@ source of truth and targets **TOON v3.3** (2026-05-21).
 
 | Version | Key changes in toon4s |
 |---|---|
+| v4.4 (partial) | Nested field groups in tabular array headers (`users[N]{id,address{city}}:`, §§6, 9.3); row-width validation across strict/lenient and streaming |
 | v3.3 (current) | Lowercase bool/null MUST; canonical-decimal range scoped; `indentSize` option name |
 | v3.2 | Duplicate-key strict error; header delimiter mismatch error; malformed bracket rejection; `{}` arrays use expanded list; nested array-of-objects list form |
 | v3.1 | `\uXXXX` escape (encoder emits, decoder accepts); empty array canonical form `key: []` |
@@ -36,6 +37,23 @@ Charset is always UTF-8; `charset=utf-8` may be specified and is assumed if abse
 
 toon4s emits the v3.0-required row depth (`+2`) for tabular arrays placed as
 the first field of list-item objects, and uses `key: []` for empty arrays per v3.1.
+
+### Reader-first rollout for nested tabular field groups (TOON 4.4 §§6, 9.3)
+
+TOON 4.4 allows uniform nested objects inside tabular arrays to be encoded with nested field
+groups in the header (for example, `users[2]{name,address{city,zip}}:`). Older `toon4s` releases
+(and TOON v3.3 readers) split field lists flat on the active delimiter and will reject or
+misinterpret braces inside field entries.
+
+When rolling out this upgrade across services, storage, or streaming pipelines:
+
+1. **Upgrade readers first**: deploy a `toon4s` version with nested field group decoding
+   (`Toon.decode`, `ImmutableDecoders`, and `Streaming`) before any producer emits them.
+2. **Enable writers second**: once all consumers can decode nested `{group{sub}}` headers,
+   upgrade writers (`Toon.encode`, `Toon.encodeTo`) so previously list-encoded uniform nested
+   arrays automatically switch to the more compact nested tabular form.
+3. **Verify mixed pipelines**: ensure external consumers running non-`toon4s` TOON parsers
+   support TOON 4.4 §6/§9.3 before sending encoded nested tabular payloads.
 
 ## Where to look
 

@@ -6,6 +6,7 @@ import scala.collection.immutable.VectorMap
 import Primitives._
 import io.toonformat.toon4s.{Delimiter, EncodeOptions, KeyFolding}
 import io.toonformat.toon4s.JsonValue._
+import io.toonformat.toon4s.internal.{TabularField, TabularLayout}
 
 object Encoders {
 
@@ -130,6 +131,27 @@ object Encoders {
       builder.append('}')
     }
 
+    builder.append(':')
+    builder.result()
+  }
+
+  private def formatTabularHeader(
+      length: Int,
+      key: Option[String],
+      layout: Vector[TabularField],
+      delimiter: Delimiter,
+  ): String = {
+    val builder = new StringBuilder(64)
+    key.foreach(k => builder.append(encodeKey(k)))
+    builder.append('[')
+    builder.append(length)
+    delimiter match {
+    case Delimiter.Tab   => builder.append('\t')
+    case Delimiter.Pipe  => builder.append('|')
+    case Delimiter.Comma => // no suffix
+    }
+    builder.append(']')
+    builder.append(TabularLayout.formatFields(layout, delimiter))
     builder.append(':')
     builder.result()
   }
@@ -281,32 +303,31 @@ object Encoders {
       case _       => false
     }
 
-  private def extractTabularHeader(
-      rows: Vector[scala.collection.immutable.VectorMap[String, JsonValue]]
-  ): Option[List[String]] = {
-    // Early exit optimization using iterator.forall for short-circuit
-    if (rows.isEmpty) None
-    else {
-      val first = rows.head
-      val keys = first.keys.toList
-      if (keys.isEmpty) None
-      else {
-        val firstSize = first.size
-        // A row is uniform with the first when it has the same key set and only primitive values.
-        // Compare keys by size plus containment so no per-row keySet is allocated.
-        val uniform = rows.iterator.forall { row =>
-          row.size == firstSize &&
-          keys.forall(row.contains) &&
-          row.valuesIterator.forall(isPrimitive)
+  private def emitTabularRows(
+      rows: Vector[JObj],
+      layout: Vector[TabularField],
+      writer: EncodeLineWriter,
+      rowDepth: Int,
+      delimiter: Delimiter,
+  ): Unit = {
+    rows.foreach {
+      row =>
+        val cells = TabularLayout.extractRowCells(row, layout)
+        writer match {
+        case sw: StreamLineWriter =>
+          sw.pushRowPrimitives(rowDepth, cells, delimiter)
+        case _ =>
+          val estimatedSize = cells.length * 11
+          val sb = new StringBuilder(estimatedSize)
+          var i = 0
+          while (i < cells.length) {
+            if (i > 0) sb.append(delimiter.char)
+            sb.append(encodePrimitive(cells(i), delimiter))
+            i += 1
+          }
+          writer.push(rowDepth, sb.result())
         }
-        if (uniform) Some(keys) else None
-      }
     }
-  }
-
-  private def isPrimitive(v: JsonValue): Boolean = v match {
-  case JString(_) | JNumber(_) | JBool(_) | JNull => true
-  case _                                          => false
   }
 
   private def encodeArray(
@@ -343,35 +364,13 @@ object Encoders {
       }
     } else if (isArrayOfObjects(values)) {
       val rows = values.collect {
-        case JObj(m) => m
+        case obj: JObj => obj
       }
-      extractTabularHeader(rows) match {
-      case Some(headerFields) =>
-        val header =
-          formatHeader(rows.length, key, headerFields, options.delimiter)
+      TabularLayout.infer(rows) match {
+      case Some(layout) =>
+        val header = formatTabularHeader(rows.length, key, layout, options.delimiter)
         writer.push(depth, header)
-        rows.foreach {
-          row =>
-            writer match {
-            case sw: StreamLineWriter =>
-              val vs = headerFields.iterator
-                .map(k => row(k))
-                .toVector
-              sw.pushRowPrimitives(depth + 1, vs, options.delimiter)
-            case _ =>
-              // Pre-allocate StringBuilder capacity to avoid resizing
-              val estimatedSize = headerFields.length * 11
-              val sb = new StringBuilder(estimatedSize)
-              var i = 0
-              while (i < headerFields.length) {
-                if (i > 0) sb.append(options.delimiter.char)
-                val k = headerFields(i)
-                sb.append(encodePrimitive(row(k), options.delimiter))
-                i += 1
-              }
-              writer.push(depth + 1, sb.result())
-            }
-        }
+        emitTabularRows(rows, layout, writer, depth + 1, options.delimiter)
       case None =>
         val header =
           formatHeader(values.length, key, Nil, options.delimiter)
@@ -451,31 +450,18 @@ object Encoders {
         }
       case JArray(arr) if isArrayOfObjects(arr) =>
         val objectRows = arr.collect {
-          case JObj(m) => m
+          case obj: JObj => obj
         }
-        extractTabularHeader(objectRows) match {
-        case Some(headerFields) =>
-          val header = formatHeader(
+        TabularLayout.infer(objectRows) match {
+        case Some(layout) =>
+          val header = formatTabularHeader(
             arr.length,
             Some(firstKey),
-            headerFields,
+            layout,
             options.delimiter,
           )
           writer.pushListItem(depth, header)
-          objectRows.foreach {
-            row =>
-              // Pre-allocate StringBuilder capacity to avoid resizing
-              val estimatedSize = headerFields.length * 11
-              val sb = new StringBuilder(estimatedSize)
-              var i = 0
-              while (i < headerFields.length) {
-                if (i > 0) sb.append(options.delimiter.char)
-                val key = headerFields(i)
-                sb.append(encodePrimitive(row(key), options.delimiter))
-                i += 1
-              }
-              writer.push(depth + 2, sb.result())
-          }
+          emitTabularRows(objectRows, layout, writer, depth + 2, options.delimiter)
         case None =>
           val header = formatHeader(
             arr.length,

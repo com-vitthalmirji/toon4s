@@ -1,10 +1,11 @@
 package io.toonformat.toon4s
 package decode
 
-import io.toonformat.toon4s.{DecodeOptions, Strictness}
+import io.toonformat.toon4s.{Constants => C, DecodeOptions, Delimiter, Strictness}
 import io.toonformat.toon4s.decode.context.ParseContext
+import io.toonformat.toon4s.decode.parsers.StringLiteralParser
 import io.toonformat.toon4s.decode.validation.ValidationPolicy
-import io.toonformat.toon4s.error.ErrorLocation
+import io.toonformat.toon4s.error.{DecodeError, ErrorLocation}
 
 /**
  * Validation utilities for TOON decoding.
@@ -202,6 +203,17 @@ private[decode] object Validation {
 
     val policy = ValidationPolicy.fromStrictness(strictness)
     policy.validateNoBlankLines(hasBlankLines, context)
+  }
+
+  /** Validate tabular row width against expected leaf count in both strict and lenient modes. */
+  def validateTabularRowWidth(actual: Int, expected: Int): Unit =
+    if (actual != expected)
+      throw DecodeError.Range(s"Expected $expected tabular row values, but found $actual")
+
+  /** A line at row depth is a row unless an unquoted colon comes before the first delimiter. */
+  def isDataRow(content: String, delimiter: Delimiter): Boolean = {
+    val first = StringLiteralParser.findFirstUnquoted(content, delimiter.char, C.Colon)
+    first < 0 || content.charAt(first) == delimiter.char
   }
 
 }

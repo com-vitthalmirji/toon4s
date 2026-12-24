@@ -8,6 +8,7 @@ import io.toonformat.toon4s.{DecodeOptions, Delimiter, JsonValue, Strictness}
 import io.toonformat.toon4s.JsonValue.{JArray, JNull, JObj, JString}
 import io.toonformat.toon4s.decode.cursor.ImmutableLineCursor
 import io.toonformat.toon4s.error.DecodeError
+import io.toonformat.toon4s.internal.{ParsedTabularHeader, TabularLayout}
 
 /**
  * Immutable decoders using ImmutableLineCursor.
@@ -83,7 +84,7 @@ object ImmutableDecoders {
       // Check for root array
       cursor.peek match {
       case Some(first) if isArrayHeaderAfterHyphen(first.content) =>
-        Parser.parseArrayHeaderLine(first.content, Delimiter.Comma, isStrict) match {
+        Parser.parseTabularHeaderLine(first.content, Delimiter.Comma, isStrict) match {
         case Some((header, inline)) =>
           val (result, _) =
             decodeArrayFromHeader(
@@ -236,17 +237,33 @@ object ImmutableDecoders {
 
     lineOpt match {
     case Some(line) =>
-      val (key, restIdx) = Parser.parseKeyToken(line.content, 0)
-      val rest = line.content.substring(restIdx).trim
+      val isStrict = options.strictness == Strictness.Strict
+      Parser.parseTabularHeaderLine(line.content, Delimiter.Comma, isStrict) match {
+      case Some((header, inline)) if header.info.key.nonEmpty =>
+        val (value, finalCursor) =
+          decodeArrayFromHeader(
+            header,
+            inline,
+            nextCursor,
+            baseDepth,
+            options,
+            1,
+            allowFallback = false,
+          )
+        (KeyValueParse(header.info.key.get, value, baseDepth), finalCursor)
+      case _ =>
+        val (key, restIdx) = Parser.parseKeyToken(line.content, 0)
+        val rest = line.content.substring(restIdx).trim
 
-      if (rest.nonEmpty) {
-        // Inline value
-        val value = parsePrimitiveWithValidation(rest, options)
-        (KeyValueParse(key, value, baseDepth), nextCursor)
-      } else {
-        // Value on next line(s)
-        val (value, finalCursor) = decodeValue(nextCursor, baseDepth + 1, options)
-        (KeyValueParse(key, value, baseDepth), finalCursor)
+        if (rest.nonEmpty) {
+          // Inline value
+          val value = parsePrimitiveWithValidation(rest, options)
+          (KeyValueParse(key, value, baseDepth), nextCursor)
+        } else {
+          // Value on next line(s)
+          val (value, finalCursor) = decodeValue(nextCursor, baseDepth + 1, options)
+          (KeyValueParse(key, value, baseDepth), finalCursor)
+        }
       }
 
     case None => throw DecodeError.Unexpected("Unexpected end of input")
@@ -285,9 +302,9 @@ object ImmutableDecoders {
       val content = line.content
 
       // Check for array header
-      Parser.parseArrayHeaderLine(content, Delimiter.Comma, isStrict) match {
+      Parser.parseTabularHeaderLine(content, Delimiter.Comma, isStrict) match {
       case Some((header, inline)) =>
-        val rowOffset = if (listContext && header.fields.nonEmpty) 2 else 1
+        val rowOffset = if (listContext && header.hasExplicitFields) 2 else 1
         val allowFallback = listContext && rowOffset > 1
         decodeArrayFromHeader(
           header,
@@ -342,7 +359,7 @@ object ImmutableDecoders {
    *   Tuple of (JsonValue, updated cursor)
    */
   private def decodeArrayFromHeader(
-      header: parsers.ArrayHeaderInfo,
+      header: ParsedTabularHeader,
       inline: Option[String],
       cursor: ImmutableLineCursor,
       baseDepth: Int,
@@ -350,17 +367,18 @@ object ImmutableDecoders {
       rowDepthOffset: Int,
       allowFallback: Boolean,
   )(implicit strictness: Strictness): (JsonValue, ImmutableLineCursor) = {
-    Validation.validateArrayLength(header.length, options)
+    val info = header.info
+    Validation.validateArrayLength(info.length, options)
 
     inline match {
     case Some(values) =>
       // Inline array: arr[3]: 1,2,3
-      val tokens = Parser.parseDelimitedValues(values, header.delimiter)
-      Validation.assertExpectedCount(tokens.length, header.length, "array items")
+      val tokens = Parser.parseDelimitedValues(values, info.delimiter)
+      Validation.assertExpectedCount(tokens.length, info.length, "array items")
       val elements = tokens.map(t => parsePrimitiveWithValidation(t.trim, options))
       (JArray(elements), cursor)
 
-    case None if header.fields.nonEmpty =>
+    case None if header.hasExplicitFields =>
       // Tabular array
       decodeTabularArrayWithFallback(
         cursor,
@@ -373,7 +391,7 @@ object ImmutableDecoders {
 
     case None =>
       // List array
-      decodeListArrayWithLength(cursor, header.length, baseDepth, options)
+      decodeListArrayWithLength(cursor, info.length, baseDepth, options)
     }
   }
 
@@ -480,11 +498,13 @@ object ImmutableDecoders {
    */
   private def decodeTabularArray(
       cursor: ImmutableLineCursor,
-      header: parsers.ArrayHeaderInfo,
+      header: ParsedTabularHeader,
       baseDepth: Int,
       options: DecodeOptions,
       rowDepthOffset: Int,
   )(implicit strictness: Strictness): (JsonValue, ImmutableLineCursor) = {
+    val info = header.info
+    val expectedWidth = TabularLayout.leafCount(header.fields)
     val declaredDepth = baseDepth + rowDepthOffset
     val rowDepth = cursor.peek.map(_.depth).filter(_ > baseDepth).getOrElse(declaredDepth)
 
@@ -493,43 +513,43 @@ object ImmutableDecoders {
         current: ImmutableLineCursor,
         acc: Vector[JsonValue],
         count: Int,
-    ): (Vector[JsonValue], ImmutableLineCursor) = {
-      if (count >= header.length) (acc, current)
-      else {
-        current.peek match {
-        case Some(line) if line.depth == rowDepth =>
-          val values = Parser.parseDelimitedValues(line.content, header.delimiter)
-          val jsonVals = Parser.mapRowValuesToPrimitives(values)
-          val obj = JObj(VectorMap.from(header.fields.zip(jsonVals)))
-          collectRows(current.advance, acc :+ obj, count + 1)
+    ): (Vector[JsonValue], ImmutableLineCursor) =
+      current.peek match {
+      case Some(line)
+          if line.depth == rowDepth &&
+            !line.content.startsWith(Constants.ListItemPrefix) &&
+            Validation.isDataRow(line.content, info.delimiter) =>
+        Validation.validateNextItem(count, info.length, "tabular rows", options)
+        val values = Parser.parseDelimitedValues(line.content, info.delimiter)
+        Validation.validateTabularRowWidth(values.length, expectedWidth)
+        val jsonVals = Parser.mapRowValuesToPrimitives(values)
+        val obj = TabularLayout.materializeRow(jsonVals, header.fields)
+        collectRows(current.advance, acc :+ obj, count + 1)
 
-        case _ => (acc, current)
-        }
+      case _ => (acc, current)
       }
-    }
 
     val (rows, finalCursor) = collectRows(cursor, Vector.empty, 0)
-    Validation.assertExpectedCount(rows.length, header.length, "tabular rows")
+    Validation.assertExpectedCount(rows.length, info.length, "tabular rows")
     (JArray(rows), finalCursor)
   }
 
   private def decodeTabularArrayWithFallback(
       cursor: ImmutableLineCursor,
-      header: parsers.ArrayHeaderInfo,
+      header: ParsedTabularHeader,
       baseDepth: Int,
       options: DecodeOptions,
       primaryOffset: Int,
       allowFallback: Boolean,
   )(implicit strictness: Strictness): (JsonValue, ImmutableLineCursor) = {
-    try decodeTabularArray(cursor, header, baseDepth, options, primaryOffset)
-    catch {
-      case err: DecodeError if allowFallback =>
-        val candidateOffset = cursor.peek.map(_.depth - baseDepth).getOrElse(primaryOffset)
-        val fallbackOffset =
-          if (candidateOffset > 0 && candidateOffset != primaryOffset) candidateOffset
-          else math.max(1, primaryOffset - 1)
-        decodeTabularArray(cursor, header, baseDepth, options, fallbackOffset)
-    }
+    val effectiveOffset =
+      if (!allowFallback) primaryOffset
+      else
+        cursor.peek.map(_.depth) match {
+        case Some(d) if d > baseDepth && d != baseDepth + primaryOffset => d - baseDepth
+        case _                                                          => primaryOffset
+        }
+    decodeTabularArray(cursor, header, baseDepth, options, effectiveOffset)
   }
 
   /**
