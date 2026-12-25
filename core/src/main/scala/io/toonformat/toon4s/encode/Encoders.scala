@@ -6,7 +6,7 @@ import scala.collection.immutable.VectorMap
 import Primitives._
 import io.toonformat.toon4s.{Delimiter, EncodeOptions, KeyFolding}
 import io.toonformat.toon4s.JsonValue._
-import io.toonformat.toon4s.internal.{TabularField, TabularLayout}
+import io.toonformat.toon4s.internal.{Nesting, TabularField, TabularLayout}
 
 object Encoders {
 
@@ -163,20 +163,46 @@ object Encoders {
       options: EncodeOptions,
       allowFolding: Boolean = true,
   ): Unit = {
+    Nesting.check(depth, options.maxDepth)
     val foldingActive =
       allowFolding && options.keyFolding == KeyFolding.Safe && options.flattenDepth >= 2
     if (!foldingActive) {
       // Fast path: no key folding, so iterate fields directly without building a FieldEntry vector.
-      fields.foreach {
-        case (k, v) => encodeKeyValue(k, v, writer, depth, options, allowFolding)
+      val iter = fields.iterator
+      while (iter.hasNext) {
+        val (k, v) = iter.next()
+        encodeKeyValue(k, v, writer, depth, options, allowFolding)
       }
     } else {
       val prepared = prepareObjectFields(fields, options, allowFolding)
-      prepared.foreach {
-        case FieldEntry(k, v, disableChildFolding) =>
-          encodeKeyValue(k, v, writer, depth, options, allowFolding && !disableChildFolding)
-      }
+      encodeEntries(prepared.iterator, writer, depth, options, allowFolding)
     }
+  }
+
+  // Loops and not foreach where a value holds other values: a closure takes three more frames for
+  // each level, and a value of 1,000 levels would not fit the default stack
+  private def encodeEntries(
+      entries: Iterator[FieldEntry],
+      writer: EncodeLineWriter,
+      depth: Int,
+      options: EncodeOptions,
+      allowFolding: Boolean,
+  ): Unit =
+    while (entries.hasNext) {
+      val FieldEntry(k, v, disableChildFolding) = entries.next()
+      encodeKeyValue(k, v, writer, depth, options, allowFolding && !disableChildFolding)
+    }
+
+  private def encodeListItems(
+      values: Vector[JsonValue],
+      writer: EncodeLineWriter,
+      depth: Int,
+      options: EncodeOptions,
+      allowFolding: Boolean,
+  ): Unit = {
+    Nesting.check(depth, options.maxDepth)
+    val iter = values.iterator
+    while (iter.hasNext) encodeListItem(iter.next(), writer, depth, options, allowFolding)
   }
 
   private val IdentifierSegmentPattern = "^[A-Za-z_][A-Za-z0-9_]*$".r
@@ -375,12 +401,12 @@ object Encoders {
         val header =
           formatHeader(values.length, key, Nil, options.delimiter)
         writer.push(depth, header)
-        values.foreach(v => encodeListItem(v, writer, depth + 1, options, allowFolding))
+        encodeListItems(values, writer, depth + 1, options, allowFolding)
       }
     } else {
       val header = formatHeader(values.length, key, Nil, options.delimiter)
       writer.push(depth, header)
-      values.foreach(v => encodeListItem(v, writer, depth + 1, options, allowFolding))
+      encodeListItems(values, writer, depth + 1, options, allowFolding)
     }
   }
 
@@ -470,7 +496,7 @@ object Encoders {
             options.delimiter,
           )
           writer.pushListItem(depth, header)
-          arr.foreach(elem => encodeListItem(elem, writer, depth + 2, options, headAllow))
+          encodeListItems(arr, writer, depth + 2, options, headAllow)
         }
       case JArray(arr) =>
         val header = formatHeader(
@@ -480,20 +506,17 @@ object Encoders {
           options.delimiter,
         )
         writer.pushListItem(depth, header)
-        arr.foreach(elem => encodeListItem(elem, writer, depth + 2, options, headAllow))
+        encodeListItems(arr, writer, depth + 2, options, headAllow)
       case JObj(next) =>
         writer.pushListItem(depth, s"${encodeKey(firstKey)}:")
         encodeObject(next, writer, depth + 2, options, headAllow)
       }
-      prepared.tail.foreach {
-        case FieldEntry(k, v, disableChild) =>
-          encodeKeyValue(k, v, writer, depth + 1, options, allowFolding && !disableChild)
-      }
+      encodeEntries(prepared.iterator.drop(1), writer, depth + 1, options, allowFolding)
     }
   case JArray(other) =>
     val header = formatHeader(other.length, None, Nil, options.delimiter)
     writer.pushListItem(depth, header)
-    other.foreach(elem => encodeListItem(elem, writer, depth + 1, options, allowFolding))
+    encodeListItems(other, writer, depth + 1, options, allowFolding)
   }
 
 }
