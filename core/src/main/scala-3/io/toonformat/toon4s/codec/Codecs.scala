@@ -6,6 +6,7 @@ import scala.deriving.Mirror
 
 import io.toonformat.toon4s.JsonValue
 import io.toonformat.toon4s.JsonValue._
+import io.toonformat.toon4s.internal.ShortestDecimal
 
 trait Encoder[A] {
 
@@ -50,8 +51,8 @@ object Encoder {
   case i: Int                  => JNumber(BigDecimal(i))
   case l: Long                 => JNumber(BigDecimal(l))
   case bi: BigInt              => JNumber(BigDecimal(bi))
-  case f: Float if f.isFinite  => JNumber(BigDecimal.decimal(f))
-  case d: Double if d.isFinite => JNumber(BigDecimal(d))
+  case f: Float if f.isFinite  => JNumber(ShortestDecimal(f))
+  case d: Double if d.isFinite => JNumber(ShortestDecimal(d))
   case f: Float                => JNull
   case d: Double               => JNull
   case bd: BigDecimal          => JNumber(bd)

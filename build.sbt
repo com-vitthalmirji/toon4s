@@ -151,6 +151,8 @@ lazy val cli = (project in file("cli"))
       )
       Seq(file)
     }.taskValue,
+    // ExitCodeSpec starts the CLI with the class path of the test JVM
+    Test / fork := true,
     Compile / packageDoc / publishArtifact := false,
     maintainer := "Vitthal Mirji <vitthalmirji@gmail.com>",
     publish / skip := true,

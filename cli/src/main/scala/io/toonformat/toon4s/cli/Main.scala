@@ -8,7 +8,7 @@ import java.nio.file.{Files, Path, Paths}
 import io.toonformat.toon4s._
 import io.toonformat.toon4s.json.SimpleJson
 import io.toonformat.toon4s.util.EitherUtils._
-import scopt.OParser
+import scopt.{OEffect, OParser}
 
 object Main {
 
@@ -33,18 +33,43 @@ object Main {
       tokenizer: String = "cl100k",
   )
 
+  /** What the arguments ask for. */
+  sealed private[cli] trait Command
+
+  final private[cli] case class Convert(config: Config) extends Command
+
+  /** `--help` or `--version`: printing the text is all there is to do. */
+  private[cli] case object ShowInfo extends Command
+
+  private[cli] case object InvalidArguments extends Command
+
   def main(args: Array[String]): Unit = {
-    OParser.parse(parser, args, Config()) match {
-    case Some(config) =>
-      run(config) match {
-      case Right(_)  =>
-      case Left(err) =>
-        System.err.println(err)
-        sys.exit(1)
-      }
-    case None =>
-      sys.exit(1)
+    val (command, messages) = parse(args.toSeq)
+    OParser.runEffects(messages)
+    val succeeded = command match {
+    case Convert(config) =>
+      val result = run(config)
+      result.left.foreach(err => System.err.println(err))
+      result.isRight
+    case ShowInfo         => true
+    case InvalidArguments => false
     }
+    if (!succeeded) sys.exit(1)
+  }
+
+  /** The command, and the messages to print for it. */
+  private[cli] def parse(args: Seq[String]): (Command, List[OEffect]) = {
+    val (config, effects) = OParser.runParser(parser, args, Config())
+    // --help and --version end with Terminate. scopt also collects errors after it, such as the
+    // missing <input>, and those do not count.
+    val (messages, terminated) = effects.span(!_.isInstanceOf[OEffect.Terminate])
+    val command = config match {
+    case _ if messages.exists(_.isInstanceOf[OEffect.ReportError]) => InvalidArguments
+    case _ if terminated.nonEmpty                                  => ShowInfo
+    case Some(valid)                                               => Convert(valid)
+    case None                                                      => InvalidArguments
+    }
+    (command, messages)
   }
 
   // "-" reads standard input, so the CLI can sit in a pipeline
