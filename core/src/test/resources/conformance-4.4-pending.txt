@@ -1,4 +1,3 @@
-syntax error: decode/arrays-primitive/decodes the inline element [] as a string, not an empty array
 header error: decode/arrays-tabular/parses nested field groups into nested objects
 header error: decode/arrays-tabular/parses sibling nested field groups by depth-first cell assignment, with a name repeated across levels
 header error: decode/arrays-tabular/parses nested field groups recursively without a depth cap
