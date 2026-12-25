@@ -45,10 +45,17 @@ sealed trait ToonError extends RuntimeException {
  *
  * @see
  *   [[EncodeError.Normalization]] for value normalization failures
+ * @see
+ *   [[EncodeError.InvalidRawString]] for invalid verbatim replacement strings
  */
 sealed trait EncodeError extends ToonError
 
 object EncodeError {
+
+  /** Raw encode-time strings cannot contain a line beginning with the TOON comment marker. */
+  final case class InvalidRawString(override val message: String)
+      extends RuntimeException(message)
+      with EncodeError
 
   /**
    * Failed to normalize a Scala value to JsonValue.

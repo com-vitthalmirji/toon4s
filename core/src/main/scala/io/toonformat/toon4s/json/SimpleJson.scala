@@ -105,9 +105,18 @@ object SimpleJson {
 
     @tailrec
     def skipWhitespace(input: String, index: Int): Int = {
-      if (index >= input.length || !input.charAt(index).isWhitespace) index
+      if (index >= input.length || !isWhitespace(input.charAt(index))) index
       else skipWhitespace(input, index + 1)
     }
+
+    // JSON (RFC 8259) allows four white space characters and ASCII digits. Char.isWhitespace and
+    // Char.isDigit would accept other Unicode ones too.
+    private def isWhitespace(c: Char): Boolean = c == ' ' || c == '\t' || c == '\n' || c == '\r'
+
+    private def isDigit(c: Char): Boolean = c >= '0' && c <= '9'
+
+    private def isHexDigit(c: Char): Boolean =
+      isDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
     def parseValue(input: String, startIndex: Int): (JsonValue, Int) = {
       val index = skipWhitespace(input, startIndex)
@@ -129,8 +138,8 @@ object SimpleJson {
       case 'n' =>
         val newIndex = consumeLiteral(input, index, "null")
         (JNull, newIndex)
-      case ch if ch == '-' || ch.isDigit => parseNumber(input, index)
-      case other                         =>
+      case ch if ch == '-' || isDigit(ch) => parseNumber(input, index)
+      case other                          =>
         throw JsonParseException(s"Unexpected character '$other' at position $index")
       }
     }
@@ -162,13 +171,18 @@ object SimpleJson {
               throw JsonParseException("Invalid unicode escape sequence")
             }
             val hex = input.substring(idx + 2, idx + 6)
-            val codePoint = Try(Integer.parseInt(hex, 16)).getOrElse {
-              throw JsonParseException(s"Invalid unicode escape: \\u$hex")
+            // parseInt alone would take a sign: "+123" is not four hex digits
+            if (!hex.forall(isHexDigit)) {
+              throw JsonParseException(s"Invalid unicode escape at position $idx: \\u$hex")
             }
-            (codePoint.toChar, 6)
+            (Integer.parseInt(hex, 16).toChar, 6)
           case other => throw JsonParseException(s"Invalid escape sequence: \\$other")
           }
           parseChars(idx + charsConsumed, builder.append(escapedChar))
+        } else if (input.charAt(idx) < ' ') {
+          throw JsonParseException(
+            f"Unescaped control character U+${input.charAt(idx).toInt}%04X in string at position $idx"
+          )
         } else {
           parseChars(idx + 1, builder.append(input.charAt(idx)))
         }
@@ -249,6 +263,9 @@ object SimpleJson {
       }
 
       val afterDigits = readDigitsOrThrow(input, afterSign, "digit")
+      if (input.charAt(afterSign) == '0' && afterDigits > afterSign + 1) {
+        throw JsonParseException(s"Number with a leading zero at position $start")
+      }
 
       val afterDecimal = if (afterDigits < input.length && input.charAt(afterDigits) == '.') {
         val afterPoint = afterDigits + 1
@@ -287,8 +304,8 @@ object SimpleJson {
 
     @tailrec
     private def readDigitsOrThrow(input: String, index: Int, context: String): Int = {
-      if (index >= input.length || !input.charAt(index).isDigit) {
-        if (index == 0 || (index > 0 && !input.charAt(index - 1).isDigit)) {
+      if (index >= input.length || !isDigit(input.charAt(index))) {
+        if (index == 0 || (index > 0 && !isDigit(input.charAt(index - 1)))) {
           throw JsonParseException(s"Expected $context at position $index")
         }
         index

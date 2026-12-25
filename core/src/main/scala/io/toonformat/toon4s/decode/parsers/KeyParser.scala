@@ -78,10 +78,8 @@ object KeyParser {
    *   }}}
    */
   def parseUnquotedKey(content: String, start: Int): (String, Int) = {
-    var end = start
-    while (end < content.length && content.charAt(end) != C.Colon) end += 1
-    if (end >= content.length || content.charAt(end) != C.Colon)
-      throw DecodeError.Syntax("Missing colon after key")
+    val end = StringLiteralParser.findUnquotedChar(content.substring(start), C.Colon) + start
+    if (end < start) throw DecodeError.Syntax("Missing colon after key")
     val key = content.substring(start, end).trim
     (key, end + 1)
   }

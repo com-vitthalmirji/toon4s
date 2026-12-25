@@ -10,7 +10,7 @@ object syntax {
     def toJsonValue(implicit enc: Encoder[A]): JsonValue = enc(a)
 
     def toToon(options: EncodeOptions = EncodeOptions())(implicit enc: Encoder[A]): String =
-      io.toonformat.toon4s.encode.Encoders.encode(enc(a), options)
+      internal.Encoding.encode(enc(a), options).fold(throw _, identity)
 
   }
 

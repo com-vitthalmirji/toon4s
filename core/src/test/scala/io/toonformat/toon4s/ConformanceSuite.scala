@@ -8,8 +8,19 @@ import io.toonformat.toon4s.JsonValue._
 import io.toonformat.toon4s.error.{DecodeError, EncodeError}
 import munit.FailException
 
-/** The fixtures of TOON 3.3, the version toon4s implements. */
-class ConformanceSuite extends SpecFixtureSuite("conformance")
+/**
+ * The fixtures of TOON 3.3. Uniform nested objects now encode in TOON 4.4 §9.3 nested tabular form
+ * (#148), while the v3.3 fixture files under `conformance/` stay unchanged for
+ * `scripts/check-spec-fixtures-sync.sh`.
+ */
+class ConformanceSuite
+    extends SpecFixtureSuite(
+      "conformance",
+      Map(
+        "encode/arrays-objects/uses list format for objects with nested values" ->
+          FailureKind.WrongValue
+      ),
+    )
 
 /**
  * The fixtures of TOON 4.4, which toon4s does not fully support yet: `conformance-4.4-pending.txt`

@@ -679,4 +679,36 @@ class SparkToonOpsTest extends SparkTestSuite {
     }
   }
 
+  test("toToon/fromToon: nested StructType encodes with nested field group and round-trips") {
+    val addressSchema = StructType(Seq(
+      StructField("city", StringType),
+      StructField("zip", IntegerType),
+    ))
+    val schema = StructType(Seq(
+      StructField("name", StringType),
+      StructField("address", addressSchema),
+    ))
+    val data = Seq(
+      Row("Ada", Row("NYC", 10001)),
+      Row("Bob", Row("LA", 90001)),
+    )
+    val df = spark.createDataFrame(data.asJava, schema)
+    val toonResult = df.toToon(key = "users", maxRowsPerChunk = 10)
+
+    assert(toonResult.isRight)
+    toonResult.foreach { chunks =>
+      assertEquals(chunks.size, 1)
+      assertEquals(
+        chunks.head,
+        "users[2]{name,address{city,zip}}:\n  Ada,NYC,10001\n  Bob,LA,90001",
+      )
+      val decoded = SparkToonOps.fromToon(chunks, schema)
+      assert(decoded.isRight)
+      decoded.foreach { decodedDf =>
+        assertEquals(decodedDf.schema, schema)
+        assertEquals(decodedDf.orderBy("name").collectAsList().asScala.toSeq, data)
+      }
+    }
+  }
+
 }

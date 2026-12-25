@@ -102,11 +102,12 @@ private[toon4s] object Primitives {
    * Format a double in canonical TOON form. Java's Double.toString already produces the shortest
    * round-trip digits; in the range where the spec requires plain decimal, this reformats those
    * digits in one pass into a single buffer, without allocating a BigDecimal. The output is
-   * byte-identical to formatBigDecimal(BigDecimal(d)).
+   * byte-identical to formatBigDecimal(BigDecimal(d)). NaN and the infinities are null (section 3).
    */
   def formatDouble(d: Double): String = {
     val magnitude = math.abs(d)
-    if (d == 0.0) "0" // covers +0.0 and -0.0
+    if (!d.isFinite) nullToken
+    else if (d == 0.0) "0" // covers +0.0 and -0.0
     else if (magnitude >= 1e-6 && magnitude < 1e21) {
       val sb = new java.lang.StringBuilder(24)
       appendCanonicalDouble(sb, d)

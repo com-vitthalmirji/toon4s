@@ -31,6 +31,29 @@ class MainSpec extends FunSuite {
     """{"users":[{"id":1,"name":"Ada","active":true},{"id":2,"name":"Bob","active":false}],""" +
       """"meta":{"source":{"system":"crm"}},"tags":["a","b"],"note":null}"""
 
+  test("JSON that breaks the grammar is an input error and writes no output") {
+    val invalid = List(
+      """{"a":01}""" -> "leading zero",
+      """{"a":-01}""" -> "leading zero",
+      "{\"a\":\"x\u0001y\"}" -> "control character U+0001",
+      "{\"a\":\"\\u+123\"}" -> "unicode escape",
+    )
+    invalid.foreach {
+      case (json, reason) =>
+        val output = Files.createTempDirectory("toon4s-cli").resolve("out.toon")
+        val result = Main.run(Main.Config(
+          mode = Some(Main.EncodeMode),
+          input = tempFile(".json", json),
+          output = Some(output),
+        ))
+        assert(
+          result.left.exists(m => m.startsWith("Invalid JSON input: ") && m.contains(reason)),
+          s"$json gave $result",
+        )
+        assert(!Files.exists(output), json)
+    }
+  }
+
   // --- parsing ---------------------------------------------------------------
 
   test("encode options are parsed into the config") {

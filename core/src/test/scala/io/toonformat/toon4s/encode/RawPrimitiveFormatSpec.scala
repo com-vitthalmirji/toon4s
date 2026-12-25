@@ -36,6 +36,13 @@ class RawPrimitiveFormatSpec extends FunSuite {
     values.foreach(d => assertParity(Primitives.formatDouble(d), JNumber(BigDecimal(d))))
   }
 
+  test("formatDouble writes NaN and the infinities as null, like the encoder") {
+    List(Double.NaN, Double.PositiveInfinity, Double.NegativeInfinity).foreach { d =>
+      assertEquals(Primitives.formatDouble(d), Primitives.nullToken, s"d=$d")
+      assertEquals(Toon.encode(d), Right(Primitives.nullToken), s"d=$d")
+    }
+  }
+
   test("formatBigDecimal matches encodePrimitive") {
     val values =
       List(BigDecimal("1.5000"), BigDecimal("1e6"), BigDecimal("-0"), BigDecimal("1e1000"))

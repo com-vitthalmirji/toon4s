@@ -177,8 +177,17 @@ if (result.isSuccess()) System.out.println(result.getValue());
 //   1,Ada
 ```
 
-`JToon4s.decode(toon)` returns a `ToonResult<DecodeError, JsonValue>` the same way. A runnable version
-of this example is compiled with the build:
+`JToon4s.decode(toon)` returns a `ToonResult<DecodeError, JsonValue>` the same way.
+
+If you already have JSON text, convert it directly. Both methods also take the options as a second argument:
+
+```java
+JToon4s.encodeJson("{\"id\":1,\"name\":\"Ada\"}").getValue();   // id: 1
+                                                             // name: Ada
+JToon4s.decodeToJson("id: 1\nname: Ada").getValue();         // {"id":1,"name":"Ada"}
+```
+
+A runnable version of these examples is compiled with the build:
 [`JavaQuickstart.java`](./core/src/test/java/io/toonformat/toon4s/JavaQuickstart.java).
 
 ---
@@ -208,7 +217,7 @@ Available flags:
 | `--key-folding <off\|safe>`               | Fold single-key object chains into dotted paths (safe mode respects quoting). |
 | `--flatten-depth <n>`                     | Limit folding depth when `--key-folding safe` (default: unlimited).           |
 | `--expand-paths <off\|safe>`              | Decode dotted keys into nested objects (safe mode keeps quoted literals).     |
-| `--strictness <strict\|lenient>`          | Strict enforces spec errors; lenient tolerates recoverable issues.            |
+| `--strictness <strict\|lenient>`          | Strict enforces spec errors; lenient recovers from wrong counts, repeated keys, uneven indentation, blank lines and skipped levels. |
 | `--optimize`                              | Auto-pick delimiter and folding for token savings (implies `--stats`).        |
 | `--stats`                                 | Print input/output token counts and savings to stderr.                        |
 | `--tokenizer <cl100k\|o200k\|p50k\|r50k>` | Select tokenizer for `--stats` (default `cl100k`).                            |
@@ -323,6 +332,22 @@ also: [Delimiters & headers](./SCALA-TOON-SPECIFICATION.md#delimiters--length-ma
 | `Product` (case classes / tuples)                                        | Converted through `productElementNames` + `productIterator`.                                        |
 | `Java time` (`Instant`, `ZonedDateTime`, etc.)                           | ISO‑8601 strings, UTC-normalized for deterministic prompts.                                         |
 | `java.sql.Date`, `java.sql.Time`                                         | Local ISO‑8601 values without a time zone: `2024-02-29`, `13:45:30`.                                |
+
+### Transforming values while encoding
+
+`EncodeOptions.replacer` can replace or omit values as they are visited. The callback receives the
+key, value, and a typed path (`PathSegment.Field` / `PathSegment.Index`). Use
+`EncodeReplacement.RawString` when a primitive should be emitted verbatim rather than quoted or
+escaped:
+
+```scala
+val options = EncodeOptions(replacer = Some { (key, value, path) =>
+  if (key == "password") None
+  else Some(EncodeReplacement.Json(value))
+})
+```
+
+Raw strings containing a line beginning with `#` return an `EncodeError`.
 
 Preferred (Scala 3): typed APIs with type classes.
 
@@ -577,7 +602,7 @@ you will notice (see the [0.4.0 changelog](./CHANGELOG.md#040---2025-12-04)):
 - Length markers: legacy `[#N]` headers are no longer emitted; headers remain `[N]{...}` with delimiter hints (e.g.,
   `[2|]{...}`). Decoders stay lenient toward existing `[#N]` inputs.
 - Row depth: tabular arrays that are the first field in list-item objects now emit rows at depth `+2` (v3 layout).
-  Decoders remain lenient to legacy depths.
+  Decoders expect them there too and reject the old depth `+1`.
 - Path expansion & key folding: available via `--expand-paths safe` and `--key-folding safe`; defaults remain off for
   backward compatibility.
 

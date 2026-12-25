@@ -6,12 +6,19 @@ import scala.util.Try
 import io.toonformat.toon4s._
 import io.toonformat.toon4s.{Constants => C}
 import io.toonformat.toon4s.decode.parsers.ArrayHeaderInfo
+import io.toonformat.toon4s.error.DecodeError
 
 /**
  * Experimental streaming helpers for tabular arrays, implemented with total, tail-recursive
  * functions. Side-effects are limited to the user-provided callbacks.
+ *
+ * Tables are checked as in [[Toon.decode]]: the header, the number of rows and the width of every
+ * row. The first problem ends the stream with a `Left`, and a row that fails a check is not passed
+ * on. Lines outside a table are only checked for malformed headers.
  */
 object Streaming {
+
+  private type Table = (ArrayHeaderInfo, Scope)
 
   /**
    * Streams tabular array rows to the provided consumer. Invokes `onRow(keyOpt, fields, values)`
@@ -23,67 +30,15 @@ object Streaming {
       options: DecodeOptions = DecodeOptions(),
   )(
       onRow: (Option[String], List[String], Vector[String]) => Unit
-  ): Either[error.DecodeError, Unit] = {
-    val isStrict = options.strictness == Strictness.Strict
-    Try(Scanner.toParsedLines(in, options.indent, isStrict).lines)
-      .toEither
-      .left
-      .map(ex => error.DecodeError.Unexpected(s"Failed to parse streaming input: ${ex.getMessage}"))
-      .flatMap { lines =>
-        @tailrec
-        def streamRows(
-            idx: Int,
-            baseDepth: Int,
-            header: ArrayHeaderInfo,
-            seen: Int,
-        ): Either[error.DecodeError, Int] = {
-          val rowDepth = baseDepth + 1
-          if (seen >= header.length || idx >= lines.length) Right(idx)
-          else
-            lines.lift(idx) match {
-            case Some(pl) if pl.depth == rowDepth =>
-              Try(Parser.parseDelimitedValues(pl.content, header.delimiter)).toEither.left
-                .map(ex =>
-                  error.DecodeError.Unexpected(
-                    s"Failed to parse tabular row: ${ex.getMessage}",
-                    Some(error.ErrorLocation(idx + 1, 1, pl.content)),
-                  )
-                ) match {
-              case Right(values) =>
-                onRow(header.key, header.fields, values)
-                streamRows(idx + 1, baseDepth, header, seen + 1)
-              case Left(err) => Left(err)
-              }
-            case Some(pl) if pl.depth < rowDepth => Right(idx)
-            case Some(_)                         => Right(idx)
-            case None                            => Right(idx)
-            }
-        }
-
-        @tailrec
-        def loop(idx: Int): Either[error.DecodeError, Unit] = {
-          if (idx >= lines.length) Right(())
-          else {
-            val pl = lines(idx)
-            Parser.parseArrayHeaderLine(pl.content, Delimiter.Comma, isStrict) match {
-            case Some((h, inline)) if h.fields.nonEmpty && inline.isEmpty =>
-              streamRows(idx + 1, pl.depth, h, 0) match {
-              case Right(next) => loop(next)
-              case Left(e)     => Left(e)
-              }
-            case _ => loop(idx + 1)
-            }
-          }
-        }
-
-        loop(0)
-      }
-  }
+  ): Either[DecodeError, Unit] =
+    foreachTable(in, options)(
+      _ => (),
+      (header, values) => onRow(header.key, header.fields, values),
+    )
 
   /**
-   * Streams all array headers and their rows with a simple immutable path stack of keys. Calls
-   * `onHeader(path, header)` when a header is encountered and `onRow(path, header, values)` for
-   * each row. Path contains enclosing object keys leading to the header (outermost first).
+   * Streams all tabular headers and their rows. Calls `onHeader(path, header)` when a header is
+   * encountered and `onRow(path, header, values)` for each row. The path is empty for now.
    */
   def foreachArrays(
       in: java.io.Reader,
@@ -91,99 +46,69 @@ object Streaming {
   )(
       onHeader: (Vector[String], ArrayHeaderInfo) => Unit,
       onRow: (Vector[String], ArrayHeaderInfo, Vector[String]) => Unit,
-  ): Either[error.DecodeError, Unit] = {
-    val isStrict = options.strictness == Strictness.Strict
-    Try(Scanner.toParsedLines(in, options.indent, isStrict).lines)
-      .toEither
-      .left
-      .map(ex => error.DecodeError.Unexpected(s"Failed to parse streaming input: ${ex.getMessage}"))
-      .flatMap { lines =>
-        @tailrec
-        def streamRows(
-            idx: Int,
-            baseDepth: Int,
-            header: ArrayHeaderInfo,
-            path: Vector[String],
-            seen: Int,
-        ): Either[error.DecodeError, Int] = {
-          val rowDepth = baseDepth + 1
-          if (seen >= header.length || idx >= lines.length) Right(idx)
-          else
-            lines.lift(idx) match {
-            case Some(pl) if pl.depth == rowDepth =>
-              Try(Parser.parseDelimitedValues(pl.content, header.delimiter)).toEither.left
-                .map(ex =>
-                  error.DecodeError.Unexpected(
-                    s"Failed to parse array row: ${ex.getMessage}",
-                    Some(error.ErrorLocation(idx + 1, 1, pl.content)),
-                  )
-                ) match {
-              case Right(values) =>
-                onRow(path, header, values)
-                streamRows(idx + 1, baseDepth, header, path, seen + 1)
-              case Left(err) => Left(err)
-              }
-            case Some(pl) if pl.depth < rowDepth => Right(idx)
-            case Some(_)                         => Right(idx)
-            case None                            => Right(idx)
-            }
-        }
+  ): Either[DecodeError, Unit] =
+    foreachTable(in, options)(
+      header => onHeader(Vector.empty, header),
+      (header, values) => onRow(Vector.empty, header, values),
+    )
 
-        @tailrec
-        def loop(idx: Int): Either[error.DecodeError, Unit] = {
-          if (idx >= lines.length) Right(())
-          else {
-            lines.lift(idx) match {
-            case Some(pl)
-                if pl.content.startsWith(C.ListItemPrefix) || pl.content == C.ListItemMarker =>
-              val after =
-                if (pl.content.startsWith(C.ListItemPrefix))
-                  pl.content.drop(C.ListItemPrefix.length)
-                else ""
-              scala.util.Try(Parser.parseKeyToken(after, 0)).toEither match {
-              case Right((key, restIdx)) =>
-                val rest = after.substring(restIdx).trim
-                Parser.parseArrayHeaderLine(rest, Delimiter.Comma, isStrict) match {
-                case Some((h, inline)) if inline.isEmpty && h.fields.nonEmpty =>
-                  val header = h.copy(key = Some(key))
-                  onHeader(Vector.empty, header)
-                  streamRows(idx + 1, pl.depth, header, Vector.empty, 0) match {
-                  case Right(next) => loop(next)
-                  case Left(err)   => Left(err)
-                  }
-                case _ => loop(idx + 1)
-                }
-              case _ =>
-                if (Parser.isArrayHeaderAfterHyphen(after))
-                  Parser.parseArrayHeaderLine(after, Delimiter.Comma, isStrict) match {
-                  case Some((header, inline)) if inline.isEmpty =>
-                    onHeader(Vector.empty, header)
-                    streamRows(idx + 1, pl.depth, header, Vector.empty, 0) match {
-                    case Right(next) => loop(next)
-                    case Left(err)   => Left(err)
-                    }
-                  case _ => loop(idx + 1)
-                  }
-                else loop(idx + 1)
-              }
-            case Some(pl) =>
-              Parser.parseArrayHeaderLine(pl.content, Delimiter.Comma, isStrict) match {
-              case Some((h, inline)) if inline.isEmpty && h.fields.nonEmpty =>
-                val header = h
-                onHeader(Vector.empty, header)
-                streamRows(idx + 1, pl.depth, header, Vector.empty, 0) match {
-                case Right(next) => loop(next)
-                case Left(err)   => Left(err)
-                }
-              case _ => loop(idx + 1)
-              }
-            case None => Right(())
-            }
-          }
+  private def foreachTable(in: java.io.Reader, options: DecodeOptions)(
+      onHeader: ArrayHeaderInfo => Unit,
+      onRow: (ArrayHeaderInfo, Vector[String]) => Unit,
+  ): Either[DecodeError, Unit] = {
+    // The callbacks run outside `attempt`, so their own exceptions reach the caller unchanged
+    @tailrec
+    def loop(cursor: LineCursor, table: Option[Table], count: Int): Either[DecodeError, Unit] =
+      table match {
+      case None if cursor.atEnd => Right(())
+      case None                 =>
+        attempt(readLine(cursor, options)) match {
+        case Right(next) =>
+          next.foreach { case (header, _) => onHeader(header) }
+          loop(cursor, next, 0)
+        case Left(err) => Left(err)
         }
-
-        loop(0)
+      case Some((header, rows)) =>
+        attempt(TabularRows.next(header, rows, count, cursor, options)) match {
+        case Right(Some(values)) =>
+          onRow(header, values)
+          loop(cursor, table, count + 1)
+        case Right(None) => loop(cursor, None, 0)
+        case Left(err)   => Left(err)
+        }
       }
+
+    val isStrict = options.strictness == Strictness.Strict
+    attempt(Scanner.toParsedLines(in, options.indent, isStrict))
+      .flatMap(scan => loop(new LineCursor(scan.lines, scan.blanks), None, 0))
   }
+
+  /** Reads one line outside a table, and returns the table it opens, if any. */
+  private def readLine(cursor: LineCursor, options: DecodeOptions): Option[Table] = {
+    val isRoot = cursor.current.isEmpty
+    cursor.next().flatMap { line =>
+      // A field on a hyphen line is one level deeper than the hyphen
+      val (content, depth) =
+        if (line.content.startsWith(C.ListItemPrefix))
+          (line.content.substring(C.ListItemPrefix.length).trim, line.depth + 1)
+        else (line.content, line.depth)
+      Parser
+        .parseArrayHeaderLine(content, Delimiter.Comma, options.strictness == Strictness.Strict)
+        .collect { case (header, _) if header.fields.nonEmpty => header }
+        .map { header =>
+          if (header.key.isEmpty && !isRoot)
+            Scope.reject(line, "Only the root table can go without a key")
+          Validation.validateDeclaredLength(header.length, options)
+          (header, Scope.open(cursor, depth + 1, options))
+        }
+    }
+  }
+
+  private def attempt[A](body: => A): Either[DecodeError, A] =
+    Try(body).toEither.left.map {
+      case err: DecodeError => err
+      case other            =>
+        DecodeError.Unexpected(s"Failed to parse streaming input: ${other.getMessage}")
+    }
 
 }

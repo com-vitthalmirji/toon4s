@@ -2,8 +2,11 @@ package io.toonformat.toon4s
 package decode
 package parsers
 
+import scala.annotation.tailrec
+
 import io.toonformat.toon4s.{Constants => C, Delimiter}
 import io.toonformat.toon4s.error.DecodeError
+import io.toonformat.toon4s.internal.{ParsedTabularHeader, TabularField, TabularLayout}
 
 /**
  * Parser for TOON array headers.
@@ -39,10 +42,13 @@ import io.toonformat.toon4s.error.DecodeError
 object ArrayHeaderParser {
 
   /**
-   * Parse an array header line with all its components.
+   * Parse an array header line.
    *
-   * ==Functional parsing with Option chaining==
-   * Uses Option monad for parser combinators without external libraries.
+   * A line is a header if its first `[` comes before its first colon, not counting quoted text.
+   * Such a line has to follow the header grammar (spec §6), or it is an error.
+   *
+   * Lenient mode keeps one exception from TOON 3.3: if the brackets do not hold a length, or are
+   * followed by more text, the line is an ordinary field and the brackets are part of its key.
    *
    * @param content
    *   The line content to parse
@@ -50,151 +56,236 @@ object ArrayHeaderParser {
    *   Default delimiter if not specified in header
    * @return
    *   Option of (header info, optional inline values after colon)
+   * @throws io.toonformat.toon4s.error.DecodeError.InvalidHeader
+   *   if the header is malformed
    *
    * @example
    *   {{{
    * parseArrayHeaderLine("data[5]: a,b,c,d,e", Delimiter.Comma)
    * // Some((ArrayHeaderInfo(...), Some("a,b,c,d,e")))
    *
-   * parseArrayHeaderLine("[3]\t:", Delimiter.Comma)
+   * parseArrayHeaderLine("[3\t]:", Delimiter.Comma)
    * // Some((ArrayHeaderInfo(..., Delimiter.Tab, ...), None))
    *
    * parseArrayHeaderLine("not an array", Delimiter.Comma)
    * // None
    *   }}}
    */
+  final private case class FieldLevel(
+      built: Vector[TabularField],
+      seen: Set[String],
+      groupName: String,
+      groupQuoted: Boolean,
+  )
+
+  sealed private trait FieldParseState
+
+  final private case class ReadField(
+      pos: Int,
+      built: Vector[TabularField],
+      seen: Set[String],
+      parents: List[FieldLevel],
+  ) extends FieldParseState
+
+  final private case class CloseGroup(
+      completed: Vector[TabularField],
+      pos: Int,
+      parents: List[FieldLevel],
+  ) extends FieldParseState
+
   def parseArrayHeaderLine(
       content: String,
       defaultDelim: Delimiter,
       isStrict: Boolean = false,
-  ): Option[(ArrayHeaderInfo, Option[String])] = {
-    val trimmed = content.dropWhile(_.isWhitespace)
-    if (trimmed.isEmpty) None
+  ): Option[(ArrayHeaderInfo, Option[String])] =
+    parseHeaderLine(content, defaultDelim, isStrict).map {
+      case (parsed, inline) => parsed.info -> inline
+    }
+
+  private[toon4s] def parseHeaderLine(
+      content: String,
+      defaultDelim: Delimiter,
+      isStrict: Boolean = false,
+  ): Option[(ParsedTabularHeader, Option[String])] = {
+    val open = bracketStart(content)
+    if (open < 0) None
     else {
-      var cursor = content.length - trimmed.length
-      var keyOpt: Option[String] = None
+      val close = content.indexOf(C.CloseBracket.toInt, open)
+      if (close < 0) malformed("The bracket segment is not closed")
+      val segment = content.substring(open + 1, close)
+      if (StringLiteralParser.findUnquotedChar(segment, C.Colon) >= 0)
+        malformed(s"Invalid array length: $segment")
 
-      /**
-       * Skip whitespace characters starting from position.
-       *
-       * ==Pure Helper Function==
-       * Stateless, returns new position.
-       */
-      def skipWhitespace(pos: Int): Int = {
-        var cur = pos
-        while (cur < content.length && content.charAt(cur).isWhitespace) cur += 1
-        cur
-      }
-
-      // Phase 1: Parse optional key before bracket
-      val keyParsed = trimmed.headOption match {
-      case Some('"') =>
-        // Quoted key
-        val relativeClosing = StringLiteralParser.findClosingQuote(trimmed, 0)
-        if (relativeClosing < 0) false
-        else {
-          val rawKey = trimmed.substring(0, relativeClosing + 1)
-          keyOpt = Some(StringLiteralParser.parseStringLiteral(rawKey))
-          cursor += relativeClosing + 1
-          true
-        }
-      case Some('[') =>
-        // No key, starts with bracket
-        true
-      case _ =>
-        // Unquoted key: bracket must appear before any colon
-        val bracketPos = trimmed.indexOf('[')
-        val colonPos = trimmed.indexOf(':')
-        if (bracketPos < 0 || (colonPos >= 0 && colonPos < bracketPos)) false
-        else {
-          val rawKey = trimmed.substring(0, bracketPos).trim
-          if (rawKey.nonEmpty) keyOpt = Some(rawKey)
-          cursor += bracketPos
-          true
-        }
-      }
-
-      if (!keyParsed) None
-      else {
-        cursor = skipWhitespace(cursor)
-        val bracketStart = cursor
-        val bracketEnd = content.indexOf(']', bracketStart)
-
-        // Phase 2: Parse bracket segment [length] or [#length] or [length\t]
-        if (
-            cursor >= content.length ||
-            content.charAt(cursor) != '[' ||
-            bracketEnd < 0
-        ) None
-        else {
-          val bracketSegment = content.substring(bracketStart + 1, bracketEnd)
-          val bracketResult =
-            try Some(parseBracketSegment(bracketSegment, defaultDelim, isStrict))
-            catch { case e: DecodeError.InvalidHeader => if (isStrict) throw e else None }
-          bracketResult.flatMap {
-            case (length, delimiter) =>
-              val rawAfterBracket = bracketEnd + 1
-              cursor = skipWhitespace(rawAfterBracket)
-              if (
-                  isStrict &&
-                  cursor < content.length &&
-                  ((rawAfterBracket != cursor && content.charAt(cursor) == '{') ||
-                    (content.charAt(cursor) != '{' && content.charAt(cursor) != ':'))
-              )
-                throw DecodeError.InvalidHeader(
-                  s"Content between bracket segment and colon is not allowed in strict mode"
-                )
-
-              // Phase 3: Parse optional field list {field1,field2,...}
-              def parseFieldsSection(start: Int): Option[(List[String], Int)] = {
-                if (start < content.length && content.charAt(start) == '{') {
-                  val braceEnd = content.indexOf('}', start)
-                  if (braceEnd < 0) None
-                  else {
-                    val fieldsSegment = content.substring(start + 1, braceEnd)
-                    // Spec §14.2: bracket delimiter must match field-list delimiter.
-                    // Detect mismatch by checking for unquoted occurrences of other delimiter
-                    // chars.
-                    if (isStrict && fieldsSegment.nonEmpty) {
-                      val otherDelims = Set(',', '\t', '|') - delimiter.char
-                      val hasMismatch = otherDelims.exists { d =>
-                        StringLiteralParser.findUnquotedChar(fieldsSegment, d) >= 0
-                      }
-                      if (hasMismatch)
-                        throw DecodeError.InvalidHeader(
-                          "Delimiter mismatch: bracket and field-list segments must use the same delimiter"
-                        )
-                    }
-                    val fields =
-                      if (fieldsSegment.nonEmpty)
-                        DelimitedValuesParser
-                          .parseDelimitedValues(fieldsSegment, delimiter)
-                          .map(token => StringLiteralParser.parseStringLiteral(token.trim))
-                          .toList
-                      else Nil
-                    Some(fields -> skipWhitespace(braceEnd + 1))
-                  }
-                } else Some(Nil -> skipWhitespace(start))
-              }
-
-              // Phase 4: Parse colon and optional inline values
-              parseFieldsSection(cursor).flatMap {
-                case (fields, nextCursor) =>
-                  val colonCursor = skipWhitespace(nextCursor)
-                  if (colonCursor >= content.length || content.charAt(colonCursor) != ':') None
-                  else {
-                    val inline = content.substring(colonCursor + 1).trim match {
-                    case ""    => None
-                    case other => Some(other)
-                    }
-                    Some(ArrayHeaderInfo(keyOpt, length, delimiter, fields) -> inline)
-                  }
-              }
-          } // close bracketResult.flatMap
-        }
+      // The colon that makes this a header is not in the brackets, so something follows them
+      (readBracketSegment(segment, defaultDelim), content.charAt(close + 1)) match {
+      case (Left(_), _) if !isStrict                           => None
+      case (Left(message), _)                                  => malformed(message)
+      case (Right((length, delimiter)), C.Colon | C.OpenBrace) =>
+        val key = parseHeaderKey(content.substring(0, open))
+        val (fieldTree, hasExplicitFields, colon) =
+          parseFieldList(content, close + 1, delimiter, isStrict)
+        val inline = Some(content.substring(colon + 1).trim).filter(_.nonEmpty)
+        if (hasExplicitFields && inline.nonEmpty)
+          malformed("A header with a field list cannot have values on the same line")
+        val info = ArrayHeaderInfo(key, length, delimiter, TabularLayout.leafNames(fieldTree))
+        Some(ParsedTabularHeader(info, fieldTree, hasExplicitFields) -> inline)
+      case (_, C.Space | C.Tab) =>
+        malformed("Whitespace after the bracket segment is not allowed")
+      case _ if isStrict =>
+        malformed("Content between bracket segment and colon is not allowed in strict mode")
+      case _ => None
       }
     }
   }
+
+  private def malformed(message: String): Nothing = throw DecodeError.InvalidHeader(message)
+
+  /** Index of the `[` that makes this line a header, or -1. */
+  private def bracketStart(content: String): Int =
+    if (content.indexOf(C.OpenBracket.toInt) < 0) -1
+    else {
+      val first = StringLiteralParser.findFirstUnquoted(content, C.OpenBracket, C.Colon)
+      val isHeader = first >= 0 && content.charAt(first) == C.OpenBracket &&
+        StringLiteralParser.findUnquotedChar(content, C.Colon) >= 0
+      if (isHeader) first else -1
+    }
+
+  private def parseHeaderKey(token: String): Option[String] =
+    if (token.isEmpty) None
+    else if (token.last == C.Space || token.last == C.Tab)
+      malformed("Whitespace between a key and its bracket segment is not allowed")
+    else Some(StringLiteralParser.parseStringLiteral(token))
+
+  private def skipSpaces(content: String, start: Int): Int = {
+    var i = start
+    while (i < content.length && content.charAt(i) == C.Space) i += 1
+    i
+  }
+
+  private def isOtherDelimiter(ch: Char, active: Delimiter): Boolean =
+    (ch == C.Comma || ch == C.Tab || ch == C.Pipe) && ch != active.char
+
+  private def decodeFieldName(raw: String): (String, Boolean) =
+    (StringLiteralParser.parseStringLiteral(raw), raw.charAt(0) == C.DQuote)
+
+  /**
+   * Parse the field list (with arbitrary nested field groups), if there is one.
+   *
+   * @return
+   *   The field tree, whether a `{...}` segment was present, and the position of the colon
+   */
+  private def parseFieldList(
+      content: String,
+      start: Int,
+      delimiter: Delimiter,
+      isStrict: Boolean,
+  ): (Vector[TabularField], Boolean, Int) =
+    if (content.charAt(start) != C.OpenBrace) (Vector.empty, false, start)
+    else {
+      val len = content.length
+      val delimChar = delimiter.char
+
+      def checkUnique(seen: Set[String], name: String): Unit =
+        if (isStrict && seen.contains(name))
+          malformed(s"Duplicate field name '$name' in the field list")
+
+      @tailrec
+      def step(state: FieldParseState): (Vector[TabularField], Int) = state match {
+      case ReadField(rawPos, built, seen, parents) =>
+        val pos = skipSpaces(content, rawPos)
+        if (pos >= len) malformed("The field list is not closed")
+        val ch = content.charAt(pos)
+        if (ch == C.CloseBrace || ch == delimChar)
+          malformed("A field list needs a name in every place")
+        else if (ch == C.OpenBrace)
+          malformed("Field group must have a field name before '{'")
+        else if (isOtherDelimiter(ch, delimiter))
+          malformed(
+            "Delimiter mismatch: bracket and field-list segments must use the same delimiter"
+          )
+        else {
+          var i = pos
+          var inQuotes = false
+          var escaped = false
+          var done = false
+          var tokenEnd = -1
+          var sep: Char = '\u0000'
+          while (i < len && !done) {
+            val cur = content.charAt(i)
+            if (inQuotes) {
+              if (escaped) escaped = false
+              else if (cur == C.Backslash) escaped = true
+              else if (cur == C.DQuote) inQuotes = false
+            } else {
+              if (cur == C.DQuote) inQuotes = true
+              else if (cur == delimChar || cur == C.OpenBrace || cur == C.CloseBrace) {
+                done = true
+                tokenEnd = i
+                sep = cur
+              } else if (isOtherDelimiter(cur, delimiter)) {
+                malformed(
+                  "Delimiter mismatch: bracket and field-list segments must use the same delimiter"
+                )
+              }
+            }
+            i += 1
+          }
+          if (!done) {
+            if (inQuotes) throw DecodeError.Syntax("Unterminated quoted field name in array header")
+            else malformed("The field list is not closed")
+          }
+
+          if (sep == C.OpenBrace) {
+            if (content.charAt(tokenEnd - 1) == C.Space)
+              malformed("Whitespace between a field name and its nested field group is not allowed")
+            val rawSlice = content.substring(pos, tokenEnd)
+            val (fieldName, isQuoted) = decodeFieldName(rawSlice)
+            checkUnique(seen, fieldName)
+            val level = FieldLevel(built, seen + fieldName, fieldName, isQuoted)
+            step(ReadField(tokenEnd + 1, Vector.empty, Set.empty, level :: parents))
+          } else {
+            var trimEnd = tokenEnd
+            while (trimEnd > pos && content.charAt(trimEnd - 1) == C.Space) trimEnd -= 1
+            val rawSlice = content.substring(pos, trimEnd)
+            val (fieldName, isQuoted) = decodeFieldName(rawSlice)
+            checkUnique(seen, fieldName)
+            val nextBuilt = built :+ TabularField.Leaf(fieldName, isQuoted)
+            val nextSeen = seen + fieldName
+            if (sep == delimChar)
+              step(ReadField(tokenEnd + 1, nextBuilt, nextSeen, parents))
+            else
+              step(CloseGroup(nextBuilt, tokenEnd + 1, parents))
+          }
+        }
+
+      case CloseGroup(completed, afterClosePos, parents) =>
+        parents match {
+        case Nil =>
+          (completed, afterClosePos)
+        case FieldLevel(pBuilt, pSeen, groupName, groupQuoted) :: rest =>
+          val group = TabularField.Group(groupName, completed, groupQuoted)
+          val nextPBuilt = pBuilt :+ group
+          val nextPos = skipSpaces(content, afterClosePos)
+          if (nextPos >= len) malformed("The field list is not closed")
+          val ch = content.charAt(nextPos)
+          if (ch == delimChar)
+            step(ReadField(nextPos + 1, nextPBuilt, pSeen, rest))
+          else if (ch == C.CloseBrace)
+            step(CloseGroup(nextPBuilt, nextPos + 1, rest))
+          else if (isOtherDelimiter(ch, delimiter))
+            malformed(
+              "Delimiter mismatch: bracket and field-list segments must use the same delimiter"
+            )
+          else
+            malformed(s"Unexpected character '$ch' after nested field group '$groupName'")
+        }
+      }
+
+      val (tree, afterBrace) = step(ReadField(start + 1, Vector.empty, Set.empty, Nil))
+      if (afterBrace >= len || content.charAt(afterBrace) != C.Colon)
+        malformed("Expected a colon after the field list")
+      (tree, true, afterBrace)
+    }
 
   /**
    * Parse the bracket segment to extract length and delimiter.
@@ -231,38 +322,29 @@ object ArrayHeaderParser {
       seg: String,
       defaultDelim: Delimiter,
       isStrict: Boolean = false,
-  ): (Int, Delimiter) = {
-    var content = seg
+  ): (Int, Delimiter) =
+    readBracketSegment(seg, defaultDelim).fold(malformed, identity)
 
-    // [#N] syntax was removed in spec v2.0; decoders MUST reject it
-    if (content.startsWith("#"))
-      throw DecodeError.InvalidHeader(
-        "[#N] length-marker syntax was removed in spec v2.0 and is not valid"
-      )
-
-    // Check for delimiter suffix
-    var delimiter = defaultDelim
-    if (content.endsWith("\t")) {
-      delimiter = Delimiter.Tab
-      content = content.dropRight(1)
-    } else if (content.endsWith("|")) {
-      delimiter = Delimiter.Pipe
-      content = content.dropRight(1)
+  private def readBracketSegment(
+      seg: String,
+      defaultDelim: Delimiter,
+  ): Either[String, (Int, Delimiter)] = {
+    val (digits, delimiter) = seg.lastOption match {
+    case Some(C.Tab)  => (seg.init, Delimiter.Tab)
+    case Some(C.Pipe) => (seg.init, Delimiter.Pipe)
+    case _            => (seg, defaultDelim)
     }
-
-    // Parse length
-    if (content.isEmpty) {
-      throw DecodeError.InvalidHeader(s"Invalid array length: $seg")
-    }
-    // Leading zeros are invalid per spec §6 (single "0" is allowed)
-    if (content.length > 1 && content.charAt(0) == '0' && content.charAt(1).isDigit)
-      throw DecodeError.InvalidHeader(s"Array length with leading zeros is not allowed: [$seg]")
-    val len = content.toIntOption.getOrElse {
-      throw DecodeError.InvalidHeader(s"Invalid array length: $seg")
-    }
-
-    (len, delimiter)
+    if (seg.startsWith("#"))
+      Left("[#N] length-marker syntax was removed in spec v2.0 and is not valid")
+    else if (digits.isEmpty || !digits.forall(isAsciiDigit)) Left(s"Invalid array length: $seg")
+    else if (digits.length > 1 && digits.startsWith("0"))
+      Left(s"Array length with leading zeros is not allowed: [$seg]")
+    // A length over the Int range is more than the decoder can hold, so the count cannot match
+    else Right((digits.toIntOption.getOrElse(Int.MaxValue), delimiter))
   }
+
+  // Not Character.isDigit, which also accepts the digits of other scripts
+  private def isAsciiDigit(ch: Char): Boolean = ch >= '0' && ch <= '9'
 
   /**
    * Check if content after a list hyphen is an array header.

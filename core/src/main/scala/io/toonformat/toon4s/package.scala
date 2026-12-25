@@ -10,4 +10,6 @@ package object toon4s {
 
   type EncodeResult[+A] = Either[EncodeError, A]
 
+  type EncodeReplacer = (String, JsonValue, List[PathSegment]) => Option[EncodeReplacement]
+
 }

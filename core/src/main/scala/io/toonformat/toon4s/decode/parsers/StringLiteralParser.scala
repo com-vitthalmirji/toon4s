@@ -2,6 +2,8 @@ package io.toonformat.toon4s
 package decode
 package parsers
 
+import scala.annotation.tailrec
+
 import io.toonformat.toon4s.error.DecodeError
 
 /**
@@ -57,7 +59,7 @@ object StringLiteralParser {
     if (trimmed.isEmpty || trimmed.charAt(0) != '"') return trimmed
 
     // Single pass: find closing quote AND unescape
-    val builder = new StringBuilder(trimmed.length - 2)
+    val builder = new StringBuilder(trimmed.length)
     var i = 1 // Skip opening quote
     var closed = false
 
@@ -235,6 +237,26 @@ object StringLiteralParser {
       }
     }
     result
+  }
+
+  /**
+   * Find the first of two characters outside quotes.
+   *
+   * @return
+   *   Index of the first occurrence of either character, or -1 if there is none
+   */
+  private[decode] def findFirstUnquoted(content: String, a: Char, b: Char): Int = {
+    @tailrec
+    def loop(i: Int, quoted: Boolean): Int =
+      if (i >= content.length) -1
+      else {
+        val ch = content.charAt(i)
+        if (ch == '"') loop(i + 1, !quoted)
+        else if (quoted) loop(if (ch == '\\') i + 2 else i + 1, quoted)
+        else if (ch == a || ch == b) i
+        else loop(i + 1, quoted)
+      }
+    loop(0, quoted = false)
   }
 
 }
