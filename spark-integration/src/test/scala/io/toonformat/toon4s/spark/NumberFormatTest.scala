@@ -43,12 +43,13 @@ class NumberFormatTest extends SparkTestSuite {
       "1e+300,9.313225746154785e-10,1e+30,1e-20",
       "-2.5e-7,-9.313225746154785e-10,-12345678901234567890123456789,0",
       "1e+21,1.5,1e+21,0.000001",
+      "5e-324,3.4028234663852886e+38,7,1.5",
     )
     assertEquals(
-      documents(flat, rows.take(3)).mkString.linesIterator.drop(1).map(_.trim).toList,
+      documents(flat, rows).mkString.linesIterator.drop(1).map(_.trim).toList,
       expected,
     )
-    rows.take(3).zip(expected).foreach {
+    rows.zip(expected).foreach {
       case (row, text) =>
         val document = documents(nested, List(Row.fromSeq(row.toSeq :+ Seq("a")))).mkString
         val written = document.linesIterator.map(_.trim.stripPrefix("- ")).collect {

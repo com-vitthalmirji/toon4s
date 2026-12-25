@@ -570,8 +570,11 @@ These are conscious design decisions:
   Zero and numbers with `1e-6 <= |n| < 1e21` are emitted in plain decimal, as the spec requires. Outside that range the
   spec permits exponent notation, and the shorter form is used: `1e+1000` instead of 1001 digits, but an exact 30-digit
   integer stays plain. Earlier versions always used plain decimal, so the text for such numbers changed, but not their
-  value. JSON output follows the same rule. `NaN` and `+/-Infinity` normalize to `null` (spec section 3). In the Spark
-  integration the schema-aware decode path is lossless and large integers round-trip exactly.
+  value. JSON output follows the same rule. `Float` and `Double` get the fewest digits that read back as the same value,
+  with the same text on every JDK. Earlier versions took the digits from the JDK, so some numbers were longer on JDK 18
+  and older (`1e23` had 16 digits), and the smallest subnormals on all of them (`4.9e-324`, now `5e-324`). `NaN` and
+  `+/-Infinity` normalize to `null` (spec section 3). In the Spark integration the schema-aware decode path is lossless
+  and large integers round-trip exactly.
 
 - **No mutation**: Immutability with tailrec. Trade: ~20% throughput decrease. Gain: **zero race conditions, zero hidden
   state, composable functions**.

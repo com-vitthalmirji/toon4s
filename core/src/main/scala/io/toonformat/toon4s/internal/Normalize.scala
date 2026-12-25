@@ -25,8 +25,8 @@ private[toon4s] object Normalize {
   case i: Int                  => JNumber(BigDecimal(i))
   case l: Long                 => JNumber(BigDecimal(l))
   case bi: BigInt              => normalizeBigInt(bi)
-  case f: Float if f.isFinite  => JNumber(BigDecimal.decimal(f))
-  case d: Double if d.isFinite => JNumber(BigDecimal(d))
+  case f: Float if f.isFinite  => JNumber(ShortestDecimal(f))
+  case d: Double if d.isFinite => JNumber(ShortestDecimal(d))
   case f: Float                => JNull
   case d: Double               => JNull
   case bd: BigDecimal          => JNumber(bd)
