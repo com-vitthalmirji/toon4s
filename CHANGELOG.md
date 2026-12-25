@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+
+### Documentation
+- update CHANGELOG.md for main [skip ci] ([`b27b4c5`](https://github.com/com-vitthalmirji/toon4s/commit/b27b4c54d94ac37bc7a46afc878381bb04ef4a46)) by @github-actions[bot]
+
+
 ## [0.11.1] - 2026-12-25
 
 
