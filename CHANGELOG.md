@@ -1,10 +1,26 @@
 # Changelog
 
-## [Unreleased]
+## [0.11.4] - 2026-12-25
+
+
+### Continuous Integration
+- compare only the pin that tracks upstream ([`46a22ca`](https://github.com/com-vitthalmirji/toon4s/commit/46a22ca619ae742b68fb7c8e2d98dde0ef9452c9)) by @vim89
+
+
+## [0.11.3] - 2026-12-25
+
+
+### Continuous Integration
+- report when the pinned spec commit falls behind upstream ([`458b6c6`](https://github.com/com-vitthalmirji/toon4s/commit/458b6c68a5ff26a55935973aa326430005ff4e1e)) by @vim89
+
+
+## [0.11.2] - 2026-12-25
 
 
 ### Documentation
 - update CHANGELOG.md for main [skip ci] ([`b27b4c5`](https://github.com/com-vitthalmirji/toon4s/commit/b27b4c54d94ac37bc7a46afc878381bb04ef4a46)) by @github-actions[bot]
+- update CHANGELOG.md for main [skip ci] ([`f226bd2`](https://github.com/com-vitthalmirji/toon4s/commit/f226bd223779cb64ff66ffb2b71bb3d42c94a5c1)) by @github-actions[bot]
+- cleanup ([`447bde1`](https://github.com/com-vitthalmirji/toon4s/commit/447bde199ec48f56b6b7f36fec470cd8717fcfb2)) by @vim89
 
 
 ## [0.11.1] - 2026-12-25

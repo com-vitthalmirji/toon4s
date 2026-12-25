@@ -35,13 +35,6 @@ docs/talks
 .DS_Store
 # local benchmark datasets
 tmp-data/
-.claude
-.claude/
-CLAUDE.md
 
 # scala-cli build output (examples/scala-cli)
 .scala-build/
-
-# Local-only sync audit report, not for version control
-docs/internals/sister-sync-report.md
-docs/internals/reviews/
