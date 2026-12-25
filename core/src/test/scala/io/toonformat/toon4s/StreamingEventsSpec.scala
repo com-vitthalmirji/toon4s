@@ -87,9 +87,13 @@ class StreamingEventsSpec extends ScalaCheckSuite {
 
   /** Tracks every read from a String-backed Reader without internal buffering past the line. */
   final private class CountingReader(src: String) extends Reader {
+
     private var pos = 0
+
     var readCalls = 0
+
     var charsRead = 0
+
     var sawEof = false
 
     override def read(cbuf: Array[Char], off: Int, len: Int): Int = {
@@ -120,6 +124,7 @@ class StreamingEventsSpec extends ScalaCheckSuite {
     }
 
     override def close(): Unit = ()
+
   }
 
   private def decodeFixtureDir(suite: String): Path =
@@ -155,7 +160,9 @@ class StreamingEventsSpec extends ScalaCheckSuite {
       pending: Set[String],
   ): Vector[(String, String, DecodeOptions)] = {
     val dir = decodeFixtureDir(suite)
-    val files = Files.list(dir).iterator().asScala.filter(_.toString.endsWith(".json")).toVector.sortBy(_.getFileName.toString)
+    val files = Files.list(dir).iterator().asScala.filter(_.toString.endsWith(
+      ".json"
+    )).toVector.sortBy(_.getFileName.toString)
     files.flatMap { path =>
       val fileName = path.getFileName.toString.stripSuffix(".json")
       val root = asObj(SimpleJson.parse(Files.readString(path)))
@@ -165,7 +172,8 @@ class StreamingEventsSpec extends ScalaCheckSuite {
         val fullName = s"decode/$fileName/$name"
         val input = asStr(tc("input"))
         val optsMap = tc.get("options").map(asObj).getOrElse(VectorMap.empty)
-        val strict = if (optsMap.get("strict").forall(asBool)) Strictness.Strict else Strictness.Lenient
+        val strict =
+          if (optsMap.get("strict").forall(asBool)) Strictness.Strict else Strictness.Lenient
         val indent = optsMap.get("indentSize").orElse(optsMap.get("indent")).map(asInt).getOrElse(2)
         val expand = optsMap.get("expandPaths").map(asStr) match {
         case Some("safe") => PathExpansion.Safe
@@ -258,7 +266,10 @@ class StreamingEventsSpec extends ScalaCheckSuite {
       val encOpts = EncodeOptions(delimiter = delim, indent = indent)
       val decOpts = DecodeOptions(indent = indent)
       val toon = Toon.encodeUnsafe(value, encOpts)
-      assertEquals(reconstruct(Streaming.events(new StringReader(toon), decOpts)), Toon.decode(toon, decOpts))
+      assertEquals(
+        reconstruct(Streaming.events(new StringReader(toon), decOpts)),
+        Toon.decode(toon, decOpts),
+      )
       assertEquals(Toon.decodeFrom(new StringReader(toon), decOpts), Toon.decode(toon, decOpts))
     }
   }
@@ -280,11 +291,15 @@ class StreamingEventsSpec extends ScalaCheckSuite {
     assertEquals(events.next(), Right(JsonEvent.Primitive(JNumber(1))))
 
     assert(!reader.sawEof, "First row events should arrive well before EOF")
-    assert(reader.charsRead < doc.length / 4, s"Read too far ahead: ${reader.charsRead}/${doc.length}")
+    assert(
+      reader.charsRead < doc.length / 4,
+      s"Read too far ahead: ${reader.charsRead}/${doc.length}",
+    )
 
     val pausedReads = reader.readCalls
     val pausedChars = reader.charsRead
-    // Remaining fields of row 1 are already in-flight; no further read occurs until row 2 is demanded
+    // Remaining fields of row 1 are already in-flight; no further read occurs until row 2 is
+    // demanded
     assertEquals(events.next(), Right(JsonEvent.Key("name")))
     assertEquals(events.next(), Right(JsonEvent.Primitive(JString("user_1"))))
     assertEquals(events.next(), Right(JsonEvent.Key("status")))
@@ -295,11 +310,14 @@ class StreamingEventsSpec extends ScalaCheckSuite {
 
     val remaining = events.toVector
     assert(remaining.forall(_.isRight))
-    assertEquals(remaining.takeRight(3), Vector(
-      Right(JsonEvent.Key("tail")),
-      Right(JsonEvent.Primitive(JString("done"))),
-      Right(JsonEvent.EndObject),
-    ))
+    assertEquals(
+      remaining.takeRight(3),
+      Vector(
+        Right(JsonEvent.Key("tail")),
+        Right(JsonEvent.Primitive(JString("done"))),
+        Right(JsonEvent.EndObject),
+      ),
+    )
     assert(reader.sawEof)
   }
 
@@ -422,14 +440,47 @@ class StreamingEventsSpec extends ScalaCheckSuite {
     assert(maxTokenBytes < 32, s"Unexpectedly large in-flight token length: $maxTokenBytes")
   }
 
+  test("foreachTabular and foreachArrays return Left rather than throwing on bad line after skip") {
+    val badInput = "foo: bar\n\tbad: 1\n"
+    val tabRes = Streaming.foreachTabular(new StringReader(badInput))((_, _, _) => ())
+    assert(tabRes.left.exists(_.isInstanceOf[DecodeError.Syntax]), tabRes.toString)
+
+    val arrRes = Streaming.foreachArrays(new StringReader(badInput))((_, _) => (), (_, _, _) => ())
+    assert(arrRes.left.exists(_.isInstanceOf[DecodeError.Syntax]), arrRes.toString)
+  }
+
+  test("String, raw Reader, and BufferedReader agree on bare carriage return and CRLF") {
+    val inputs = List(
+      "a: x\ry\n",
+      "a: 1\r\nb: 2\r\n",
+      "items[2]:\r\n  - x\ry\r\n  - ok\r\n",
+    )
+    inputs.foreach { input =>
+      val fromString = Toon.decode(input)
+      val fromRawReader = Toon.decodeFrom(new StringReader(input))
+      val fromBuffered = Toon.decodeFrom(new java.io.BufferedReader(new StringReader(input)))
+      val fromEventsRaw = reconstruct(Streaming.events(new StringReader(input)))
+      val fromEventsBuf =
+        reconstruct(Streaming.events(new java.io.BufferedReader(new StringReader(input))))
+      assertEquals(fromRawReader, fromString)
+      assertEquals(fromBuffered, fromString)
+      assertEquals(fromEventsRaw, fromString)
+      assertEquals(fromEventsBuf, fromString)
+    }
+  }
+
 }
 
 private[toon4s] object StreamingEventsSpec {
 
   object Recon {
+
     sealed trait Frame
+
     final case class Obj(fields: VectorMap[String, JsonValue], key: Option[String]) extends Frame
+
     final case class Arr(items: Vector[JsonValue]) extends Frame
+
   }
 
 }

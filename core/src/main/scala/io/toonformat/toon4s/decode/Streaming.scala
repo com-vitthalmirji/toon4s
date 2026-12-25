@@ -20,6 +20,14 @@ object Streaming {
 
   private type Table = (ArrayHeaderInfo, Scope)
 
+  sealed private trait LineStep
+
+  private case object EndOfInput extends LineStep
+
+  private case object SkipLine extends LineStep
+
+  final private case class OpenTable(table: Table) extends LineStep
+
   /**
    * Streams any TOON document (objects, nested objects, inline/list/tabular arrays, primitives) as
    * demand-driven [[JsonEvent]] items.
@@ -91,10 +99,11 @@ object Streaming {
       table match {
       case None =>
         attempt(readLine(source, options)) match {
-        case Right(None) if source.peek.isEmpty => Right(())
-        case Right(next)                        =>
-          next.foreach { case (header, _) => onHeader(header) }
-          loop(source, next, 0)
+        case Right(EndOfInput)      => Right(())
+        case Right(SkipLine)        => loop(source, None, 0)
+        case Right(OpenTable(next)) =>
+          onHeader(next._1)
+          loop(source, Some(next), 0)
         case Left(err) => Left(err)
         }
       case Some((header, rows)) =>
@@ -112,10 +121,11 @@ object Streaming {
   }
 
   /** Reads one line outside a table, and returns the table it opens, if any. */
-  private def readLine(source: LineSource, options: DecodeOptions): Option[Table] = {
+  private def readLine(source: LineSource, options: DecodeOptions): LineStep = {
     val isRoot = source.current.isEmpty
-    val lineOpt = source.peek
-    lineOpt.flatMap { line =>
+    source.peek match {
+    case None       => EndOfInput
+    case Some(line) =>
       source.advance()
       // A field on a hyphen line is one level deeper than the hyphen
       val (content, depth) =
@@ -129,8 +139,9 @@ object Streaming {
           if (header.key.isEmpty && !isRoot)
             Scope.reject(line, "Only the root table can go without a key")
           Validation.validateDeclaredLength(header.length, options)
-          (header, Scope.open(source, depth + 1, options))
+          OpenTable((header, Scope.open(source, depth + 1, options)))
         }
+        .getOrElse(SkipLine)
     }
   }
 

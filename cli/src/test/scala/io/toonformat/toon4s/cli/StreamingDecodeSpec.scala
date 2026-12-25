@@ -17,7 +17,9 @@ class StreamingDecodeSpec extends FunSuite {
   test("streams large stdin without --stats") {
     val rowCount = 25000
     val headerStream =
-      new java.io.ByteArrayInputStream(s"rows[$rowCount]{id,tag}:\n".getBytes(StandardCharsets.UTF_8))
+      new java.io.ByteArrayInputStream(
+        s"rows[$rowCount]{id,tag}:\n".getBytes(StandardCharsets.UTF_8)
+      )
     val chunkSize = 500
     val rowStreams = (0 until rowCount by chunkSize).iterator.map { start =>
       val end = math.min(rowCount, start + chunkSize)
@@ -81,6 +83,35 @@ class StreamingDecodeSpec extends FunSuite {
     assert(
       partial.startsWith("""{"users":[{"id":1,"name":"Ada"}"""),
       s"Expected partial streamed JSON prefix, got: $partial",
+    )
+  }
+
+  test("does not truncate input when -o points to the same file") {
+    val rowCount = 2000
+    val header = s"rows[$rowCount]{id,tag}:\n"
+    val body = (1 to rowCount).map(i => s"  $i,tag_$i\n").mkString
+    val file = tempFile(".toon")
+    Files.write(file, (header + body).getBytes(StandardCharsets.UTF_8))
+
+    val res = Main.run(
+      Main.Config(mode = Some(Main.DecodeMode), input = file, output = Some(file))
+    )
+    assertEquals(res, Right(()))
+    val json = new String(Files.readAllBytes(file), StandardCharsets.UTF_8)
+    assert(json.startsWith("""{"rows":[{"id":1,"tag":"tag_1"},"""))
+    assert(json.endsWith(s"""{"id":$rowCount,"tag":"tag_$rowCount"}]}"""))
+
+    // If in-place decode fails mid-stream, the original input file remains intact
+    val failingContent = "rows[2]{id,name}:\n  1,Ada\n  2"
+    val failingFile = tempFile(".toon")
+    Files.write(failingFile, failingContent.getBytes(StandardCharsets.UTF_8))
+    val failRes = Main.run(
+      Main.Config(mode = Some(Main.DecodeMode), input = failingFile, output = Some(failingFile))
+    )
+    assert(failRes.isLeft)
+    assertEquals(
+      new String(Files.readAllBytes(failingFile), StandardCharsets.UTF_8),
+      failingContent,
     )
   }
 

@@ -10,8 +10,8 @@ import io.toonformat.toon4s.error.DecodeError
 /**
  * Demand-driven source of non-blank [[ParsedLine]] values.
  *
- * Buffers at most one peeked line and one previously consumed line (plus a single boolean indicating
- * whether any blank line separated them) so incremental decoding uses O(1) line state.
+ * Buffers at most one peeked line and one previously consumed line (plus a single boolean
+ * indicating whether any blank line separated them) so incremental decoding uses O(1) line state.
  */
 private[decode] trait LineSource {
 
@@ -54,58 +54,72 @@ private[decode] object LineSource {
       }
   }
 
+  // Split strictly on LF ('\n'); Scanner.parseLine strips a single trailing CR from CRLF lines.
   private def nextFromReader(reader: Reader): () => Option[String] = reader match {
   case br: BufferedReader =>
+    val buf = new Array[Char](8192)
+    var pos = 0
+    var len = 0
     var eof = false
     () =>
-      if (eof) None
-      else {
-        val line =
-          try br.readLine()
-          catch {
-            case ex: IOException =>
-              throw DecodeError.Unexpected(s"Failed to read input: ${ex.getMessage}")
+      if (eof && pos >= len) None
+      else
+        try {
+          val sb = new java.lang.StringBuilder
+          var done = false
+          var sawAny = false
+          while (!done) {
+            if (pos >= len) {
+              val n = br.read(buf, 0, buf.length)
+              if (n == -1) {
+                eof = true
+                done = true
+              } else {
+                pos = 0
+                len = n
+              }
+            } else {
+              sawAny = true
+              var i = pos
+              while (i < len && buf(i) != '\n') i += 1
+              if (i < len) {
+                sb.append(buf, pos, i - pos)
+                pos = i + 1
+                done = true
+              } else {
+                sb.append(buf, pos, len - pos)
+                pos = len
+              }
+            }
           }
-        if (line == null) {
-          eof = true
-          None
-        } else Some(line)
-      }
+          if (!sawAny && eof && sb.length() == 0) None else Some(sb.toString)
+        } catch {
+          case ex: IOException =>
+            throw DecodeError.Unexpected(s"Failed to read input: ${ex.getMessage}")
+        }
   case _ =>
-    var pendingChar = -2 // -2 = empty, -1 = EOF, >=0 = buffered char after bare '\r'
     var eof = false
     () =>
       if (eof) None
       else
         try {
-          val sb = new StringBuilder
+          val sb = new java.lang.StringBuilder
           var done = false
           var sawChar = false
           while (!done) {
-            val ch =
-              if (pendingChar != -2) {
-                val c = pendingChar
-                pendingChar = -2
-                c
-              } else reader.read()
+            val ch = reader.read()
             if (ch == -1) {
               eof = true
               done = true
             } else if (ch == '\n') {
               sawChar = true
               done = true
-            } else if (ch == '\r') {
-              sawChar = true
-              val next = reader.read()
-              if (next == -1) eof = true
-              else if (next != '\n') pendingChar = next
-              done = true
             } else {
               sawChar = true
               sb.append(ch.toChar)
             }
           }
-          if (!sawChar && eof) None else Some(sb.result())
+          if (!sawChar && eof) None else Some(sb.toString)
         } catch {
           case ex: IOException =>
             throw DecodeError.Unexpected(s"Failed to read input: ${ex.getMessage}")
@@ -116,7 +130,9 @@ private[decode] object LineSource {
       lines: Vector[ParsedLine],
       blanks: Vector[BlankLine],
   ) extends LineSource {
+
     private var idx = 0
+
     private var blankIdx = 0
 
     override def peek: Option[ParsedLine] = lines.lift(idx)
@@ -133,6 +149,7 @@ private[decode] object LineSource {
     }
 
     override def advance(): Unit = idx += 1
+
   }
 
   final private class StreamingLineSource(
@@ -140,10 +157,15 @@ private[decode] object LineSource {
       indentSize: Int,
       strict: Boolean,
   ) extends LineSource {
+
     private var lineNumber = 0
+
     private var currentLine: Option[ParsedLine] = None
+
     private var peekedLine: Option[ParsedLine] = None
+
     private var blankBetween = false
+
     private var eof = false
 
     override def peek: Option[ParsedLine] = {
@@ -178,6 +200,7 @@ private[decode] object LineSource {
         peekedLine = Some(parsed)
       }
     }
+
   }
 
 }
