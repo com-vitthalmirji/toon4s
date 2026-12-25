@@ -55,11 +55,28 @@ object Scanner {
   }
 
   private def scan(source: Iterator[String], indentSize: Int, strict: Boolean): ScanResult = {
+    // Comment lines are dropped before any line is classified (spec §5.1). Numbering happens
+    // first, so the lines that survive keep the line numbers the input gave them and errors
+    // still point at the right place in the file.
     val (blanks, lines) = source.zipWithIndex
+      .filterNot { case (raw, _) => isCommentLine(raw) }
       .map { case (raw, index) => toLine(raw, index + 1, indentSize, strict) }
       .toVector
       .partitionMap(identity)
     ScanResult(lines, blanks)
+  }
+
+  /**
+   * A comment line is one whose first character after zero or more spaces is `#` (spec §5.1).
+   *
+   * Only spaces may precede it, so a tab in the indentation disqualifies the line: the first
+   * character that is not a space is then the tab, not the `#`. Dropping these lines before
+   * [[toLine]] is what keeps a comment from counting as a blank line, a row, an entry, or a list
+   * item, and keeps it from ending the scope it sits in.
+   */
+  private def isCommentLine(raw: String): Boolean = {
+    val first = raw.indexWhere(_ != C.Space)
+    first >= 0 && raw.charAt(first) == C.Hash
   }
 
   /**

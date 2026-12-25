@@ -216,7 +216,10 @@ private[toon4s] object Primitives {
         !Character.isWhitespace(value.charAt(value.length - 1)) &&
         !value.contains(':') &&
         !value.contains(delim.char) &&
-        !value.startsWith(C.ListItemMarker)
+        !value.startsWith(C.ListItemMarker) &&
+        // A value that starts with '#' is always quoted (spec §7.2), so encoder output never has
+        // a line whose first non-space character is '#' and can never be read back as a comment.
+        value.charAt(0) != C.Hash
     passesBasicChecks &&
     !isBooleanOrNull(value) &&
     !isNumericLike(value) &&
