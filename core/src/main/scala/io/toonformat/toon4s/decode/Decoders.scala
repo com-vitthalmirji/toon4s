@@ -15,7 +15,7 @@ import io.toonformat.toon4s.error.DecodeError
 /**
  * Decodes the lines of a document.
  *
- * Every nested object, list and table reads its lines through a [[Scope]], and the root checks that
+ * Every nested object, list and table reads its lines through a `Scope`, and the root checks that
  * no line is left over. So a line is either decoded or an error, never skipped.
  */
 object Decoders {
