@@ -1,0 +1,149 @@
+# Watches the specification repository and reports when our pinned commit falls behind.
+#
+# The fixture sync job in ci.yml proves our fixtures match the commit we pin. It cannot tell us
+# that the pin itself is stale, so on its own it stays green forever while the specification moves
+# on. This job is the other half: it compares the pin against upstream and opens an issue when
+# they diverge.
+#
+# It reports and never updates the pin. The pinned commit is what defines conformant here, and the
+# pending list is read against it, so moving it is a decision with consequences for both and
+# belongs to a person.
+#
+# The pins are read from scripts/check-spec-fixtures-sync.sh rather than repeated here, so there
+# is one place that says which commit we target.
+
+name: Spec watch
+
+on:
+  schedule:
+    # Weekly. Specification releases run about monthly and the commits between them are
+    # housekeeping, so a daily run would report nothing new most days and be ignored.
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: spec-watch
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    name: Compare the pin with upstream
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Compare and report
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const upstream = { owner: 'toon-format', repo: 'spec' };
+            const marker = '<!-- spec-watch -->';
+
+            const script = fs.readFileSync('scripts/check-spec-fixtures-sync.sh', 'utf8');
+            const pins = [...script.matchAll(/^check_suite\s+"([^"]+)"\s+"([0-9a-f]{40})"/gm)]
+              .map(m => ({ suite: m[1], ref: m[2] }));
+            if (pins.length === 0) {
+              core.setFailed('No pins found in scripts/check-spec-fixtures-sync.sh');
+              return;
+            }
+
+            const treeSha = async (ref, path) => {
+              const { data } = await github.rest.git.getTree({ ...upstream, tree_sha: ref });
+              return data.tree.find(e => e.path === path)?.sha ?? null;
+            };
+            const specVersion = async (ref) => {
+              const { data } = await github.rest.repos.getContent({
+                ...upstream, path: 'SPEC.md', ref,
+              });
+              const text = Buffer.from(data.content, 'base64').toString('utf8');
+              return text.match(/^\*\*Version:\*\*\s*(.+)$/m)?.[1].trim() ?? 'unknown';
+            };
+
+            const head = (await github.rest.repos.getCommit({ ...upstream, ref: 'main' })).data.sha;
+            const latestTag = (await github.rest.repos.listTags({ ...upstream, per_page: 1 }))
+              .data[0]?.name ?? 'none';
+
+            const findings = [];
+            for (const pin of pins) {
+              const [ours, theirs] = await Promise.all([
+                treeSha(pin.ref, 'tests'),
+                treeSha(head, 'tests'),
+              ]);
+              if (ours !== theirs) {
+                findings.push(
+                  `- \`${pin.suite}\` pins \`${pin.ref.slice(0, 8)}\`, where the \`tests\` tree is ` +
+                  `\`${(ours ?? 'missing').slice(0, 8)}\`. Upstream \`main\` has \`${theirs.slice(0, 8)}\`, ` +
+                  `so the fixtures have changed.`
+                );
+              }
+            }
+
+            const newestPin = pins[pins.length - 1].ref;
+            const [pinnedVersion, headVersion] = await Promise.all([
+              specVersion(newestPin), specVersion(head),
+            ]);
+            if (pinnedVersion !== headVersion) {
+              findings.push(
+                `- SPEC.md says version \`${pinnedVersion}\` at our newest pin and ` +
+                `\`${headVersion}\` on upstream \`main\`.`
+              );
+            }
+
+            const existing = (await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo,
+              state: 'open', labels: 'spec-sync', per_page: 10,
+            })).data.find(i => i.body?.includes(marker));
+
+            if (findings.length === 0) {
+              core.notice(`In sync with upstream ${head.slice(0, 8)}, latest tag ${latestTag}.`);
+              if (existing) {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner, repo: context.repo.repo, issue_number: existing.number,
+                  body: `Back in sync with upstream \`${head.slice(0, 8)}\`. Closing.`,
+                });
+                await github.rest.issues.update({
+                  owner: context.repo.owner, repo: context.repo.repo,
+                  issue_number: existing.number, state: 'closed',
+                });
+              }
+              return;
+            }
+
+            const body = [
+              marker,
+              `The pinned specification commit is behind upstream.`,
+              ``,
+              ...findings,
+              ``,
+              `Upstream \`main\` is \`${head.slice(0, 8)}\` and the latest tag is \`${latestTag}\`.`,
+              ``,
+              `Nothing has been changed automatically. Moving a pin changes what conformant means`,
+              `here and what the pending list is read against, so it is done deliberately:`,
+              ``,
+              `1. Read the upstream diff and decide whether the change is normative or housekeeping.`,
+              `2. Update the pin in \`scripts/check-spec-fixtures-sync.sh\` and copy the fixtures.`,
+              `3. Run the conformance suites. Cases that now fail become pending lines, each with`,
+              `   the issue that owns it; cases that now pass have their pending line removed.`,
+              ``,
+              `This issue updates itself on each run and closes when the pin catches up.`,
+            ].join('\n');
+
+            if (existing) {
+              await github.rest.issues.update({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: existing.number, body,
+              });
+              core.notice(`Updated issue #${existing.number}.`);
+            } else {
+              const created = await github.rest.issues.create({
+                owner: context.repo.owner, repo: context.repo.repo,
+                title: 'Pinned specification commit is behind upstream',
+                body, labels: ['spec-sync'],
+              });
+              core.notice(`Opened issue #${created.data.number}.`);
+            }
