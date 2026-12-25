@@ -11,6 +11,7 @@ import io.toonformat.toon4s.{DecodeOptions, Delimiter}
 import io.toonformat.toon4s.JsonValue._
 import io.toonformat.toon4s.decode.parsers.DelimitedValuesParser
 import io.toonformat.toon4s.error.DecodeError
+import io.toonformat.toon4s.internal.{ParsedTabularHeader, TabularLayout}
 
 /**
  * Decodes the lines of a document.
@@ -20,7 +21,7 @@ import io.toonformat.toon4s.error.DecodeError
  */
 object Decoders {
 
-  private type Header = (ArrayHeaderInfo, Option[String])
+  private type Header = (ParsedTabularHeader, Option[String])
 
   private type Field = (String, JsonValue)
 
@@ -59,7 +60,7 @@ object Decoders {
   ): JsonValue = {
     val content = first.content.trim
     parseHeader(content, options) match {
-    case Some(header) if header._1.key.isEmpty =>
+    case Some(header) if header._1.info.key.isEmpty =>
       cursor.advance()
       decodeArray(header, cursor, 0, options)
     case None if content == "[]" =>
@@ -73,7 +74,7 @@ object Decoders {
   }
 
   private def parseHeader(content: String, options: DecodeOptions): Option[Header] =
-    parseArrayHeaderLine(content, Delimiter.Comma, options.strictness == Strictness.Strict)
+    parseTabularHeaderLine(content, Delimiter.Comma, options.strictness == Strictness.Strict)
 
   /** A line without a colon holds a single value. */
   private def isScalar(content: String): Boolean = findUnquotedChar(content, C.Colon) < 0
@@ -136,7 +137,8 @@ object Decoders {
   ): Field = {
     val (key, value) = parseHeader(content, options) match {
     case Some(header) =>
-      val key = header._1.key.getOrElse(Scope.reject(line, "An array in an object needs a key"))
+      val key =
+        header._1.info.key.getOrElse(Scope.reject(line, "An array in an object needs a key"))
       (key, decodeArray(header, cursor, depth, options))
     case None =>
       val (key, valueStart) = parseKeyToken(content, 0)
@@ -164,12 +166,13 @@ object Decoders {
       depth: Int,
       options: DecodeOptions,
   ): JsonValue = {
-    val (info, inlineValues) = header
+    val (parsed, inlineValues) = header
+    val info = parsed.info
     validateDeclaredLength(info.length, options)
     inlineValues match {
-    case Some(values)                 => decodeInlineArray(info, values, options)
-    case None if info.fields.nonEmpty =>
-      JArray(decodeTable(info, Scope.open(cursor, depth + 1, options), cursor, options))
+    case Some(values)                     => decodeInlineArray(info, values, options)
+    case None if parsed.hasExplicitFields =>
+      JArray(decodeTable(parsed, Scope.open(cursor, depth + 1, options), cursor, options))
     case None =>
       JArray(decodeList(info, Scope.open(cursor, depth + 1, options), cursor, options))
     }
@@ -232,8 +235,8 @@ object Decoders {
     if (content.isEmpty) emptyObject
     else
       parseHeader(content, options) match {
-      case Some(header) if header._1.key.isEmpty =>
-        if (header._1.fields.nonEmpty)
+      case Some(header) if header._1.info.key.isEmpty =>
+        if (header._1.hasExplicitFields)
           Scope.reject(line, "A table in a list needs a key")
         decodeArray(header, cursor, depth, options)
       case None if content == "[]"   => JArray(Vector.empty)
@@ -245,20 +248,20 @@ object Decoders {
   }
 
   private def decodeTable(
-      header: ArrayHeaderInfo,
+      header: ParsedTabularHeader,
       scope: Scope,
       cursor: LineCursor,
       options: DecodeOptions,
   ): Vector[JsonValue] = {
+    val encodeKey: (String, Boolean) => String =
+      (name, quoted) => InternalKeyEncoding.encode(name, quoted, options.expandPaths)
+
     @tailrec
     def loop(rows: Vector[JsonValue]): Vector[JsonValue] =
-      TabularRows.next(header, scope, rows.length, cursor, options) match {
+      TabularRows.next(header.info, scope, rows.length, cursor, options) match {
       case Some(cells) =>
-        val row = VectorMap.newBuilder[String, JsonValue]
-        header.fields.iterator.zip(cells.iterator).foreach {
-          case (field, cell) => row += field -> mapTokenToPrimitive(cell)
-        }
-        loop(rows :+ JObj(row.result()))
+        val primitives = cells.map(mapTokenToPrimitive)
+        loop(rows :+ TabularLayout.materializeRow(primitives, header.fields, encodeKey))
       case None => rows
       }
 

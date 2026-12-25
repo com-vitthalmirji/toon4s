@@ -3,6 +3,7 @@ package decode
 
 import io.toonformat.toon4s.{Delimiter, JsonValue}
 import io.toonformat.toon4s.decode.parsers._
+import io.toonformat.toon4s.internal.ParsedTabularHeader
 
 /**
  * Facade for all parsing operations.
@@ -57,6 +58,13 @@ object Parser {
       isStrict: Boolean = false,
   ): Option[(ArrayHeaderInfo, Option[String])] =
     ArrayHeaderParser.parseArrayHeaderLine(content, defaultDelim, isStrict)
+
+  private[toon4s] def parseTabularHeaderLine(
+      content: String,
+      defaultDelim: Delimiter,
+      isStrict: Boolean = false,
+  ): Option[(ParsedTabularHeader, Option[String])] =
+    ArrayHeaderParser.parseHeaderLine(content, defaultDelim, isStrict)
 
   /**
    * Parse bracket segment for array length and delimiter.
