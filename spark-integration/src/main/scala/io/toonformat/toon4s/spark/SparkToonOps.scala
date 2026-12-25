@@ -431,7 +431,7 @@ object SparkToonOps {
   ): Either[SparkToonError, ToonDecodeResult] = {
     val errors = toonDocuments.mapPartitions { documents =>
       documents.flatMap { document =>
-        decodeRows(document, options).left.toOption.map(ToonDocumentError(document, _))
+        decodeRows(document, options).left.toOption.map(ToonDocumentError(Option(document), _))
       }
     }(Encoders.javaSerialization[ToonDocumentError])
 
