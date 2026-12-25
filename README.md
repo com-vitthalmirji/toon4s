@@ -18,7 +18,8 @@ a compact, LLM-friendly data format that blends YAML-style indentation with CSV-
 - **Pure functional core**: Zero mutations, total functions, referentially transparent
 - **Type safety first**: sealed ADTs, exhaustive pattern matching, zero unsafe casts, VectorMap for deterministic
   ordering
-- **Stack-safe by design**: @tailrec-verified functions, constant stack usage, handles arbitrarily deep structures
+- **Safe on deep input**: encoding, decoding and JSON parsing return an error after `maxDepth` levels (1,000 by
+  default), also for a value that contains itself
 - **Modern JVM ready**: Virtual thread compatible (no ThreadLocal), streaming optimized, zero dependencies (491KB core
   JAR)
 - **Production hardened**: 500+ passing tests, property-based testing, Either-based error handling, security limits
@@ -332,6 +333,21 @@ also: [Delimiters & headers](./SCALA-TOON-SPECIFICATION.md#delimiters--length-ma
 | `Product` (case classes / tuples)                                        | Converted through `productElementNames` + `productIterator`.                                        |
 | `Java time` (`Instant`, `ZonedDateTime`, etc.)                           | ISO‑8601 strings, UTC-normalized for deterministic prompts.                                         |
 | `java.sql.Date`, `java.sql.Time`                                         | Local ISO‑8601 values without a time zone: `2024-02-29`, `13:45:30`.                                |
+
+### Nesting limit
+
+`EncodeOptions.maxDepth` limits how deep objects and arrays may be nested, as `DecodeOptions.maxDepth` does (default:
+`Some(1000)`). A deeper value, or one that contains itself, is a `Left`:
+
+```scala
+val node = scala.collection.mutable.Map[String, Any]("id" -> 1)
+node("self") = node
+
+Toon.encode(node) // Left(Normalization("Exceeded maximum nesting depth of 1000"))
+```
+
+The default fits a stack of 1 MB. Choose a lower limit for threads with a smaller stack. `None` turns the check off, and
+then a value that is too deep overflows the stack.
 
 ### Transforming values while encoding
 

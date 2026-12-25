@@ -120,7 +120,11 @@ lazy val core = (project in file("core"))
       // A private class of the decoder
       ProblemFilters.exclude[MissingClassProblem](
         "io.toonformat.toon4s.decode.Decoders$KeyValueParse*"
-      )
+      ),
+      // A method of the private JSON parser
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "io.toonformat.toon4s.json.SimpleJson#Parser.parseValue"
+      ),
     ),
   )
 

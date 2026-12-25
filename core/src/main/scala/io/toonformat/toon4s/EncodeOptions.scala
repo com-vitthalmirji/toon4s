@@ -30,6 +30,10 @@ package io.toonformat.toon4s
  *   Optional value transformation applied before encoding. The callback receives the key (empty for
  *   the root and the decimal index for array elements), value, and structured path. Return `None`
  *   to omit an object field or array element; `None` at the root leaves the root value in place.
+ * @param maxDepth
+ *   Maximum nesting depth of objects and arrays (default: Some(1000), None = no limit), as in
+ *   [[DecodeOptions]]. A deeper value, or one that contains itself, is an error. Without a limit
+ *   such a value overflows the stack.
  *
  * @see
  *   [[Delimiter]] for delimiter options
@@ -42,6 +46,7 @@ final case class EncodeOptions(
     keyFolding: KeyFolding = KeyFolding.Off,
     flattenDepth: Int = Int.MaxValue,
     replacer: Option[EncodeReplacer] = None,
+    maxDepth: Option[Int] = Some(1000),
 ) {
 
   def this(indent: Int, delimiter: Delimiter, keyFolding: KeyFolding, flattenDepth: Int) =
@@ -53,14 +58,19 @@ final case class EncodeOptions(
 
   require(flattenDepth >= 0, s"flattenDepth must be non-negative, got: $flattenDepth")
 
+  maxDepth.foreach {
+    depth => require(depth > 0, s"maxDepth must be positive if specified, got: $depth")
+  }
+
   def copy(
       indent: Int = this.indent,
       delimiter: Delimiter = this.delimiter,
       keyFolding: KeyFolding = this.keyFolding,
       flattenDepth: Int = this.flattenDepth,
       replacer: Option[EncodeReplacer] = this.replacer,
+      maxDepth: Option[Int] = this.maxDepth,
   ): EncodeOptions =
-    new EncodeOptions(indent, delimiter, keyFolding, flattenDepth, replacer)
+    new EncodeOptions(indent, delimiter, keyFolding, flattenDepth, replacer, maxDepth)
 
   def copy(
       indent: Int,
@@ -68,7 +78,7 @@ final case class EncodeOptions(
       keyFolding: KeyFolding,
       flattenDepth: Int,
   ): EncodeOptions =
-    new EncodeOptions(indent, delimiter, keyFolding, flattenDepth, replacer)
+    new EncodeOptions(indent, delimiter, keyFolding, flattenDepth, replacer, maxDepth)
 
 }
 
