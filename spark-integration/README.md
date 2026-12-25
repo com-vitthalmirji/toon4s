@@ -606,6 +606,13 @@ Print a sample of TOON-encoded data for debugging (default: 5 rows).
 
 Decode TOON strings back to DataFrame.
 
+**
+`SparkToonOps.fromToonWithErrors(toonDocuments: Vector[String], schema: StructType, options: DecodeOptions)(implicit spark: SparkSession): Either[SparkToonError, ToonDecodeResult]`
+**
+
+Decode TOON strings, but keep the good rows when some documents are bad. `rows` is the DataFrame, `errors` has the text
+and the error of each bad document. `fromToonDatasetWithErrors` does the same for a `Dataset[String]`.
+
 ### SQL UDFs
 
 Register with `ToonUDFs.register(spark)`:
@@ -673,6 +680,8 @@ Decode behavior notes:
 
 - `fromToon` and `fromToonDataset` read the rows from a root array of objects, or from the only array of objects inside
   nested objects. An empty array gives no rows. A document with no such array, or with several, fails the Spark action.
+- One bad document fails the Spark action. With `fromToonWithErrors` and `fromToonDatasetWithErrors` it adds no rows and
+  is listed in `errors` instead. `rows` and `errors` each decode the documents when they are used.
 - String to numeric decode (`Int`, `Long`, `Double`) is strict; invalid values return `Left(ConversionError)`.
 - String to boolean accepts only `true/false`, `1/0`, `yes/no` (case-insensitive).
 - `MapType` decode converts map keys using the declared Spark key type.

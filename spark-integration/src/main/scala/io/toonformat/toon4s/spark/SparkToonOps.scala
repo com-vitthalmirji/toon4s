@@ -388,25 +388,55 @@ object SparkToonOps {
       toonDocuments: Dataset[String],
       schema: StructType,
       options: DecodeOptions = DecodeOptions(),
-  ): Either[SparkToonError, DataFrame] = {
-    val decodedJsonRows = toonDocuments.mapPartitions { chunks =>
-      chunks.flatMap { chunk =>
-        decodeSafe(chunk, options).flatMap(extractRows) match {
-        case Right(rows) =>
-          rows.iterator.map(encodeAsJson)
-        case Left(err) =>
-          throw new SparkToonEncodingException(err)
-        }
-      }
-    }(Encoders.STRING)
-
-    Try(toonDocuments.sparkSession.read.schema(schema).json(decodedJsonRows)).toEither.left.map {
-      ex =>
-        SparkToonError.ConversionError(
-          s"Failed to decode TOON dataset to DataFrame: ${ex.getMessage}",
-          Some(ex),
-        )
+  ): Either[SparkToonError, DataFrame] =
+    readRows(toonDocuments, schema) { document =>
+      decodeRows(document, options).fold(err => throw new SparkToonEncodingException(err), identity)
     }
+
+  /**
+   * Decode TOON documents like [[fromToon]], but keep the good rows when some documents are bad.
+   *
+   * See [[fromToonDatasetWithErrors]].
+   */
+  def fromToonWithErrors(
+      toonDocuments: Vector[String],
+      schema: StructType,
+      options: DecodeOptions = DecodeOptions(),
+  )(implicit spark: SparkSession): Either[SparkToonError, ToonDecodeResult] =
+    fromToonDatasetWithErrors(spark.createDataset(toonDocuments)(Encoders.STRING), schema, options)
+
+  /**
+   * Decode a TOON Dataset like [[fromToonDataset]], but keep the good rows when some documents are
+   * bad.
+   *
+   * A document that [[fromToonDataset]] would fail on adds no rows. It is in `errors` instead, with
+   * its text and a typed error, so `rows` has the rows of all other documents and the schema does
+   * not change.
+   *
+   * `rows` and `errors` are lazy, and each of them decodes the documents when it is used. Cache
+   * `toonDocuments` if it is expensive to compute or can change between two reads.
+   *
+   * @example
+   *   {{{
+   * SparkToonOps.fromToonDatasetWithErrors(toonDataset, schema).map { result =>
+   *   result.rows.write.parquet("users")
+   *   result.errors.map(e => (e.document, e.error.message)).write.parquet("bad-documents")
+   * }
+   *   }}}
+   */
+  def fromToonDatasetWithErrors(
+      toonDocuments: Dataset[String],
+      schema: StructType,
+      options: DecodeOptions = DecodeOptions(),
+  ): Either[SparkToonError, ToonDecodeResult] = {
+    val errors = toonDocuments.mapPartitions { documents =>
+      documents.flatMap { document =>
+        decodeRows(document, options).left.toOption.map(ToonDocumentError(document, _))
+      }
+    }(Encoders.javaSerialization[ToonDocumentError])
+
+    readRows(toonDocuments, schema)(decodeRows(_, options).getOrElse(Vector.empty))
+      .map(ToonDecodeResult(_, errors))
   }
 
   // ========== Private Helper Functions ==========
@@ -922,6 +952,32 @@ object SparkToonOps {
   ): Either[SparkToonError, JsonValue] = {
     Toon.decode(toon, options).left.map(err => SparkToonError.DecodingError(err))
   }
+
+  /** A DataFrame of the rows that `rowsOf` finds in each document. */
+  private def readRows(toonDocuments: Dataset[String], schema: StructType)(
+      rowsOf: String => Vector[JsonValue]
+  ): Either[SparkToonError, DataFrame] = {
+    val jsonRows = toonDocuments.mapPartitions { documents =>
+      documents.flatMap(document => rowsOf(document).iterator.map(encodeAsJson))
+    }(Encoders.STRING)
+
+    Try(toonDocuments.sparkSession.read.schema(schema).json(jsonRows)).toEither.left.map { ex =>
+      SparkToonError.ConversionError(
+        s"Failed to decode TOON dataset to DataFrame: ${ex.getMessage}",
+        Some(ex),
+      )
+    }
+  }
+
+  /** Decode one document to its rows. A null, as in a nullable column, is an error too. */
+  private def decodeRows(
+      document: String,
+      options: DecodeOptions,
+  ): Either[SparkToonError, Vector[JsonValue]] =
+    Option(document)
+      .toRight(SparkToonError.ConversionError("TOON document is null"))
+      .flatMap(decodeSafe(_, options))
+      .flatMap(extractRows)
 
   /**
    * The rows of one decoded document: a root array of objects, or the only array of objects inside
