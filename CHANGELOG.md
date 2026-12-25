@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.11.1] - 2026-12-25
+
+
+### Bug fixes
+- write the same shortest digits for doubles on every JDK (#157) ([`474311a`](https://github.com/com-vitthalmirji/toon4s/commit/474311a90be81f68a509247edbd334aee7ab89c5)) by @Ayush21-AI
+
+
+## [0.11.0] - 2026-12-25
+
+
+### Features
+- decode the good documents and report the bad ones (#177) ([`d9fa285`](https://github.com/com-vitthalmirji/toon4s/commit/d9fa2854f790a062e6fa940ff8c16e5a39027ede)) by @Ayush21-AI
+
+
+## [0.10.2] - 2026-12-25
+
+
+### Bug fixes
+- decide the exit code in main (#158) ([`5f2ba23`](https://github.com/com-vitthalmirji/toon4s/commit/5f2ba238fef9ef1df0e0229f65e78631c5250d61)) by @Ayush21-AI
+
+
+## [0.10.1] - 2026-12-25
+
+
+### Continuous Integration
+- stop deleting tags that have no github release ([`2267528`](https://github.com/com-vitthalmirji/toon4s/commit/2267528fe247c8b0b3a163db2ad519bf6e0fffb6)) by @vim89
+
+
+
+### Documentation
+- update CHANGELOG.md for main [skip ci] ([`66a9735`](https://github.com/com-vitthalmirji/toon4s/commit/66a9735f71c8a3e6058c8ed7121c6175fe881ba8)) by @github-actions[bot]
+
+
 ## [0.10.0] - 2026-12-25
 
 
