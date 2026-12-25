@@ -9,16 +9,45 @@ import io.toonformat.toon4s.decode.parsers.{ArrayHeaderInfo, Token}
 import io.toonformat.toon4s.error.DecodeError
 
 /**
- * Experimental streaming helpers for tabular arrays, implemented with total, tail-recursive
- * functions. Side-effects are limited to the user-provided callbacks.
+ * Streaming decoders for TOON inputs, implemented with demand-driven line reads and tail-recursive
+ * or immutable-transition state so memory stays bounded by nesting depth and the active row.
  *
- * Tables are checked as in [[Toon.decode]]: the header, the number of rows and the width of every
- * row. The first problem ends the stream with a `Left`, and a row that fails a check is not passed
- * on. Lines outside a table are only checked for malformed headers.
+ * Existing tabular callbacks (`foreachTabular`, `foreachArrays`) keep their signatures and now read
+ * incrementally without buffering the whole input first. [[events]] generalizes streaming to full
+ * TOON documents beyond tabular rows.
  */
 object Streaming {
 
   private type Table = (ArrayHeaderInfo, Scope)
+
+  /**
+   * Streams any TOON document (objects, nested objects, inline/list/tabular arrays, primitives) as
+   * demand-driven [[JsonEvent]] items.
+   *
+   * ==Resource ownership==
+   * Reads lazily from `in` only as items are pulled via `hasNext`/`next`, buffering at most the
+   * nesting stack and current in-flight line/row. The caller owns `in` and is responsible for
+   * closing it.
+   *
+   * ==Error and partial output semantics==
+   * Decode or I/O errors are returned as a terminal `Left(error)` item, after which iteration ends
+   * (`hasNext == false`). Events for valid prefixes before a late error have already been emitted,
+   * so downstream consumers writing directly to an output stream may observe partial output before
+   * the error arrives. `PathExpansion.Safe` is rejected immediately with
+   * `Left(DecodeError.Mapping)` because merging scattered dotted paths cannot preserve bounded
+   * streaming state.
+   */
+  def events(
+      in: java.io.Reader,
+      options: DecodeOptions = DecodeOptions(),
+  ): Iterator[DecodeResult[JsonEvent]] = {
+    val isStrict = options.strictness == Strictness.Strict
+    IncrementalDecoder.iterate(
+      LineSource.fromReader(in, options.indent, isStrict),
+      options,
+      retainKeyQuoting = false,
+    )
+  }
 
   /**
    * Streams tabular array rows to the provided consumer. Invokes `onRow(keyOpt, fields, values)`
@@ -58,35 +87,36 @@ object Streaming {
   ): Either[DecodeError, Unit] = {
     // The callbacks run outside `attempt`, so their own exceptions reach the caller unchanged
     @tailrec
-    def loop(cursor: LineCursor, table: Option[Table], count: Int): Either[DecodeError, Unit] =
+    def loop(source: LineSource, table: Option[Table], count: Int): Either[DecodeError, Unit] =
       table match {
-      case None if cursor.atEnd => Right(())
-      case None                 =>
-        attempt(readLine(cursor, options)) match {
-        case Right(next) =>
+      case None =>
+        attempt(readLine(source, options)) match {
+        case Right(None) if source.peek.isEmpty => Right(())
+        case Right(next)                        =>
           next.foreach { case (header, _) => onHeader(header) }
-          loop(cursor, next, 0)
+          loop(source, next, 0)
         case Left(err) => Left(err)
         }
       case Some((header, rows)) =>
-        attempt(TabularRows.next(header, rows, count, cursor, options)) match {
+        attempt(TabularRows.next(header, rows, count, source, options)) match {
         case Right(Some(values)) =>
           onRow(header, values)
-          loop(cursor, table, count + 1)
-        case Right(None) => loop(cursor, None, 0)
+          loop(source, table, count + 1)
+        case Right(None) => loop(source, None, 0)
         case Left(err)   => Left(err)
         }
       }
 
     val isStrict = options.strictness == Strictness.Strict
-    attempt(Scanner.toParsedLines(in, options.indent, isStrict))
-      .flatMap(scan => loop(new LineCursor(scan.lines, scan.blanks), None, 0))
+    loop(LineSource.fromReader(in, options.indent, isStrict), None, 0)
   }
 
   /** Reads one line outside a table, and returns the table it opens, if any. */
-  private def readLine(cursor: LineCursor, options: DecodeOptions): Option[Table] = {
-    val isRoot = cursor.current.isEmpty
-    cursor.next().flatMap { line =>
+  private def readLine(source: LineSource, options: DecodeOptions): Option[Table] = {
+    val isRoot = source.current.isEmpty
+    val lineOpt = source.peek
+    lineOpt.flatMap { line =>
+      source.advance()
       // A field on a hyphen line is one level deeper than the hyphen
       val (content, depth) =
         if (line.content.startsWith(C.ListItemPrefix))
@@ -99,7 +129,7 @@ object Streaming {
           if (header.key.isEmpty && !isRoot)
             Scope.reject(line, "Only the root table can go without a key")
           Validation.validateDeclaredLength(header.length, options)
-          (header, Scope.open(cursor, depth + 1, options))
+          (header, Scope.open(source, depth + 1, options))
         }
     }
   }

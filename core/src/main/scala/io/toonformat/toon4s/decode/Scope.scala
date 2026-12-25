@@ -18,7 +18,7 @@ final private[decode] case class Scope(start: Int, depth: Int) {
    * where it is. A line that is neither in this scope nor in an outer one is an error, because its
    * content would be lost.
    */
-  def nextLine(cursor: LineCursor): Option[ParsedLine] = cursor.peek match {
+  def nextLine(cursor: LineSource): Option[ParsedLine] = cursor.peek match {
   case Some(line) if line.depth < start  => None
   case Some(line) if line.depth != depth =>
     Scope.reject(line, s"Expected a line at depth $depth, but found depth ${line.depth}")
@@ -32,7 +32,7 @@ private[decode] object Scope {
   def at(depth: Int): Scope = Scope(depth, depth)
 
   /** The scope below a line that has just been read. */
-  def open(cursor: LineCursor, start: Int, options: DecodeOptions): Scope =
+  def open(cursor: LineSource, start: Int, options: DecodeOptions): Scope =
     cursor.peek match {
     case Some(first) if first.depth > start && options.strictness == Strictness.Lenient =>
       Scope(start, first.depth)

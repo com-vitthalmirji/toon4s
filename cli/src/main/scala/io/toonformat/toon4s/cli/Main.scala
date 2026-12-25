@@ -1,11 +1,19 @@
 package io.toonformat.toon4s.cli
 
-import java.io.InputStream
+import java.io.{
+  BufferedReader,
+  BufferedWriter,
+  InputStream,
+  InputStreamReader,
+  OutputStreamWriter,
+  Writer,
+}
 import java.nio.ByteBuffer
-import java.nio.charset.StandardCharsets
+import java.nio.charset.{CodingErrorAction, StandardCharsets}
 import java.nio.file.{Files, Path, Paths}
 
 import io.toonformat.toon4s._
+import io.toonformat.toon4s.decode.{JsonEvent, Streaming}
 import io.toonformat.toon4s.json.SimpleJson
 import io.toonformat.toon4s.util.EitherUtils._
 import scopt.{OEffect, OParser}
@@ -147,13 +155,148 @@ object Main {
       strictness = asStrictness(config.strictness),
       expandPaths = asExpandPaths(config.expandPaths),
     )
-    for {
-      toonInput <- readUtf8(config.input)
-      // getMessage, not message: a decode error adds its line, column and snippet there
-      json <- Toon.decode(toonInput, options).left.map(_.getMessage)
-      rendered = SimpleJson.stringify(json)
-      _ <- emitWithStats(toonInput, rendered, config.output, config.stats, config.tokenizer)
-    } yield ()
+    if (!config.stats && options.expandPaths == PathExpansion.Off)
+      runStreamingDecode(config, options)
+    else
+      for {
+        toonInput <- readUtf8(config.input)
+        // getMessage, not message: a decode error adds its line, column and snippet there
+        json <- Toon.decode(toonInput, options).left.map(_.getMessage)
+        rendered = SimpleJson.stringify(json)
+        _ <- emitWithStats(toonInput, rendered, config.output, config.stats, config.tokenizer)
+      } yield ()
+  }
+
+  /**
+   * Streams TOON directly to compact JSON without full input or output buffering.
+   *
+   * Opens file inputs/outputs at the CLI boundary and delays creating an output file until the
+   * first decoded event arrives. If a late decode error occurs mid-stream, earlier JSON output has
+   * already been written and the stream stops cleanly with an error status.
+   */
+  private def runStreamingDecode(config: Config, options: DecodeOptions): Either[String, Unit] = {
+    val decoder = StandardCharsets.UTF_8
+      .newDecoder()
+      .onMalformedInput(CodingErrorAction.REPORT)
+      .onUnmappableCharacter(CodingErrorAction.REPORT)
+    val isStdin = config.input.toString == "-"
+
+    val readerTry = scala.util.Try {
+      val stream = if (isStdin) System.in else Files.newInputStream(config.input)
+      new BufferedReader(new InputStreamReader(stream, decoder))
+    }
+
+    readerTry match {
+    case scala.util.Failure(ex) =>
+      Left(s"Failed to read input: ${ex.getMessage}")
+    case scala.util.Success(reader) =>
+      var outWriter: Writer = null
+      var ownsOutWriter = false
+      try {
+        def ensureWriter(): Writer = {
+          if (outWriter == null) {
+            outWriter = config.output match {
+            case Some(path) =>
+              Option(path.getParent).foreach(p => Files.createDirectories(p))
+              ownsOutWriter = true
+              Files.newBufferedWriter(path, StandardCharsets.UTF_8)
+            case None =>
+              new BufferedWriter(new OutputStreamWriter(System.out, StandardCharsets.UTF_8))
+            }
+          }
+          outWriter
+        }
+
+        val events = Streaming.events(reader, options)
+        var frames: List[JsonWriteFrame] = Nil
+        var error: Option[String] = None
+
+        while (error.isEmpty && events.hasNext) {
+          events.next() match {
+          case Right(event) =>
+            val w = ensureWriter()
+            frames = writeJsonEvent(w, frames, event)
+          case Left(err) =>
+            error = Some(err.getMessage)
+          }
+        }
+
+        error match {
+        case Some(msg) =>
+          if (outWriter != null) scala.util.Try(outWriter.flush())
+          Left(msg)
+        case None =>
+          val w = ensureWriter()
+          if (config.output.isEmpty) w.write('\n')
+          w.flush()
+          Right(())
+        }
+      } catch {
+        case ex: Exception =>
+          if (outWriter != null) scala.util.Try(outWriter.flush())
+          Left(s"Failed to write output: ${ex.getMessage}")
+      } finally {
+        if (ownsOutWriter && outWriter != null) scala.util.Try(outWriter.close())
+        if (!isStdin) scala.util.Try(reader.close())
+      }
+    }
+  }
+
+  sealed private trait JsonWriteFrame
+
+  final private case class WriteObj(hasFields: Boolean, expectValue: Boolean) extends JsonWriteFrame
+
+  final private case class WriteArr(hasItems: Boolean) extends JsonWriteFrame
+
+  private def prepareValuePrefix(
+      writer: Writer,
+      stack: List[JsonWriteFrame],
+  ): List[JsonWriteFrame] =
+    stack match {
+    case WriteObj(hasFields, true) :: rest =>
+      WriteObj(hasFields, expectValue = false) :: rest
+    case WriteArr(false) :: rest =>
+      WriteArr(hasItems = true) :: rest
+    case WriteArr(true) :: rest =>
+      writer.write(',')
+      WriteArr(hasItems = true) :: rest
+    case other =>
+      other
+    }
+
+  private def writeJsonEvent(
+      writer: Writer,
+      stack: List[JsonWriteFrame],
+      event: JsonEvent,
+  ): List[JsonWriteFrame] = event match {
+  case JsonEvent.StartObject =>
+    val next = prepareValuePrefix(writer, stack)
+    writer.write('{')
+    WriteObj(hasFields = false, expectValue = false) :: next
+  case JsonEvent.EndObject =>
+    writer.write('}')
+    stack.tail
+  case JsonEvent.Key(name) =>
+    stack match {
+    case WriteObj(hasFields, _) :: rest =>
+      if (hasFields) writer.write(',')
+      writer.write(SimpleJson.stringify(JsonValue.JString(name)))
+      writer.write(':')
+      WriteObj(hasFields = true, expectValue = true) :: rest
+    case _ =>
+      stack
+    }
+  case JsonEvent.StartArray =>
+    val next = prepareValuePrefix(writer, stack)
+    writer.write('[')
+    WriteArr(hasItems = false) :: next
+  case JsonEvent.EndArray =>
+    writer.write(']')
+    stack.tail
+  case JsonEvent.Primitive(value) =>
+    val next = prepareValuePrefix(writer, stack)
+    writer.write(SimpleJson.stringify(value))
+    next
   }
 
   private def writeOutput(content: String, output: Option[Path]): Either[String, Unit] =
@@ -186,7 +329,11 @@ object Main {
         .text("Encode JSON input to TOON output (the default for a .json input)."),
       opt[Unit]("decode")
         .action((_, c) => c.copy(mode = Some(DecodeMode)))
-        .text("Decode TOON input to JSON output (the default for a .toon input)."),
+        .text(
+          "Decode TOON input to JSON output (the default for a .toon input). " +
+            "Streams incrementally unless --stats or --expand-paths safe is set; " +
+            "late errors stop after already-emitted partial output."
+        ),
       opt[String]('o', "output")
         .valueName("<file>")
         .action((path, c) => c.copy(output = Some(Paths.get(path))))
