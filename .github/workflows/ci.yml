@@ -65,6 +65,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -74,9 +75,6 @@ jobs:
             java: 21
           - os: ubuntu-latest
             scala: 2.13.18
-            java: 21
-          - os: macos-latest
-            scala: 3.3.8
             java: 21
           - os: windows-latest
             scala: 3.3.8
@@ -105,6 +103,49 @@ jobs:
           path: |
             **/target/test-reports/
             **/target/scala-${{ matrix.scala }}/test-reports/
+          retention-days: 5
+
+  test-macos:
+    name: Test (macos-latest, advisory)
+    needs: quick-checks
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    # macos-latest runners are a known scarce resource on GitHub's shared pool and can sit
+    # queued with no runner ever assigned (steps: [], runner_name: "") for 15-20 minutes before
+    # being cancelled. Keeping this job out of "All checks pass"'s needs stops it from blocking
+    # merges on GitHub's own macOS capacity, but it does NOT stop release.yml's own needs.ci.result
+    # check from seeing it: a reusable workflow's rolled-up result to an external caller reflects
+    # any contained job's failure regardless of that job's own continue-on-error, which still
+    # skipped Publish to Maven Central outright. So this additionally never runs at all when
+    # release.yml re-invokes this workflow via workflow_call: there is then nothing for that call
+    # to wait on or be dragged down by. It still runs, advisory only, on every direct push and PR.
+    # toon4s has no macOS-specific code path to protect here.
+    continue-on-error: true
+    timeout-minutes: 12
+    if: "github.event_name != 'workflow_call' && !contains(github.event.head_commit.message, '[skip ci]') && !contains(github.event.head_commit.message, '[skip release]')"
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: sbt/setup-sbt@v1
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: sbt
+
+      - name: Run tests
+        run: sbt "-Dsbt.log.noformat=true" ++3.3.8 test
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-macos-latest-3.3.8
+          path: |
+            **/target/test-reports/
+            **/target/scala-3.3.8/test-reports/
           retention-days: 5
 
   spark-compat:

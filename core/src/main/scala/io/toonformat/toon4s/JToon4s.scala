@@ -46,7 +46,7 @@ object JToon4s {
 
   /**
    * Converts JSON text to TOON, keeping the order of the fields and the exact value of the numbers.
-   * [[encode]] is for values: it writes a String as one TOON string, even if it holds JSON.
+   * `encode` is for values: it writes a String as one TOON string, even if it holds JSON.
    *
    * @return
    *   The TOON text, or an [[error.EncodeError EncodeError]] when `json` is not valid JSON

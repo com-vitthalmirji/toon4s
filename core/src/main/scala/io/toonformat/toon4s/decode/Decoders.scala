@@ -16,7 +16,7 @@ import io.toonformat.toon4s.internal.{ParsedTabularHeader, TabularLayout}
 /**
  * Decodes the lines of a document.
  *
- * Every nested object, list and table reads its lines through a [[Scope]], and the root checks that
+ * Every nested object, list and table reads its lines through a `Scope`, and the root checks that
  * no line is left over. So a line is either decoded or an error, never skipped.
  */
 object Decoders {
@@ -33,7 +33,7 @@ object Decoders {
     decodeAndExpand(scan, options)
   }
 
-  def decode(in: java.io.Reader, options: DecodeOptions): JsonValue = {
+  private[toon4s] def decodeFrom(in: java.io.Reader, options: DecodeOptions): JsonValue = {
     val isStrict = options.strictness == Strictness.Strict
     val scan = Scanner.toParsedLines(in, options.indent, isStrict)
     decodeAndExpand(scan, options)
@@ -63,7 +63,10 @@ object Decoders {
     case Some(header) if header._1.info.key.isEmpty =>
       cursor.advance()
       decodeArray(header, cursor, 0, options)
-    case None if content == "[]" || (cursor.length == 1 && isScalar(content)) =>
+    case None if content == "[]" =>
+      cursor.advance()
+      JArray(Vector.empty)
+    case None if cursor.length == 1 && isScalar(content) =>
       cursor.advance()
       parsePrimitiveWithValidation(content, options)
     case _ => decodeFields(Scope.at(0), cursor, options, VectorMap.empty)
@@ -140,7 +143,8 @@ object Decoders {
     case None =>
       val (key, valueStart) = parseKeyToken(content, 0)
       val token = content.substring(valueStart).trim
-      if (token.nonEmpty) (key, parsePrimitiveWithValidation(token, options))
+      if (token == "[]") (key, JArray(Vector.empty))
+      else if (token.nonEmpty) (key, parsePrimitiveWithValidation(token, options))
       else {
         val scope = Scope.open(cursor, depth + 1, options)
         if (scope.nextLine(cursor).nonEmpty) validateDepth(scope.start, options)
@@ -235,6 +239,7 @@ object Decoders {
         if (header._1.hasExplicitFields)
           Scope.reject(line, "A table in a list needs a key")
         decodeArray(header, cursor, depth, options)
+      case None if content == "[]"   => JArray(Vector.empty)
       case None if isScalar(content) => parsePrimitiveWithValidation(content, options)
       case _                         =>
         val first = decodeField(line, content, depth + 1, cursor, options)

@@ -224,7 +224,7 @@ object Toon {
       in: java.io.Reader,
       options: DecodeOptions = DecodeOptions(),
   ): DecodeResult[JsonValue] =
-    Try(Decoders.decode(in, options)).toEither.left.map {
+    Try(Decoders.decodeFrom(in, options)).toEither.left.map {
       case err: DecodeError => err
       case other            => DecodeError.Unexpected(other.getMessage)
     }
