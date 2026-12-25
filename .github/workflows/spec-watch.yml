@@ -45,7 +45,13 @@ jobs:
             const marker = '<!-- spec-watch -->';
 
             const script = fs.readFileSync('scripts/check-spec-fixtures-sync.sh', 'utf8');
-            const pins = [...script.matchAll(/^check_suite\s+"([^"]+)"\s+"([0-9a-f]{40})"/gm)]
+            // A pin commented frozen is held at an older specification deliberately and will
+            // differ from upstream for ever, so comparing it would report drift every week until
+            // the report was ignored. Only tracking pins are compared.
+            const pins = [...script.matchAll(
+              /^check_suite\s+"([^"]+)"\s+"([0-9a-f]{40})"[^\n]*$/gm,
+            )]
+              .filter(m => !/#.*\bfrozen\b/.test(m[0]))
               .map(m => ({ suite: m[1], ref: m[2] }));
             if (pins.length === 0) {
               core.setFailed('No pins found in scripts/check-spec-fixtures-sync.sh');

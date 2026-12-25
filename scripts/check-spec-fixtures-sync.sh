@@ -24,7 +24,9 @@ check_suite() {
 }
 
 # The one place that pins each suite's spec commit
-check_suite "conformance" "07161ccc84242a5571f14d33504fc0b4b84da0b2"     # TOON 3.3
-check_suite "conformance-4.4" "2a4e00291ff7e99d0343d7ba54a977f8c83bf227" # TOON 4.4
+# A pin marked frozen is held at an old specification on purpose and is not expected to follow
+# upstream; spec-watch skips it. The tracking pin is the one that must keep up.
+check_suite "conformance" "07161ccc84242a5571f14d33504fc0b4b84da0b2"     # frozen, TOON 3.3
+check_suite "conformance-4.4" "2a4e00291ff7e99d0343d7ba54a977f8c83bf227" # tracking, TOON 4.4
 
 echo "Conformance fixtures are in sync."
