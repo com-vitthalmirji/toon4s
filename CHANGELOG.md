@@ -1,5 +1,50 @@
 # Changelog
 
+## [0.10.0] - 2026-12-25
+
+
+### Bug fixes
+- validate headers, depths and counts as TOON 4.4 does (#151) ([`7aa1c9c`](https://github.com/com-vitthalmirji/toon4s/commit/7aa1c9cf6e48cb925ee879dcf67e47b7659e4c64)) by @Ayush21-AI
+- write NaN and infinity as null in formatDouble (#176) ([`fcafcb3`](https://github.com/com-vitthalmirji/toon4s/commit/fcafcb3fcf4a075e85c72f4f2ba0882852c364a6)) by @Ayush21-AI
+- reject JSON that breaks the number and string grammar (#162) ([`c84346f`](https://github.com/com-vitthalmirji/toon4s/commit/c84346fe2c3c580e967e830e0a7f72feebd111b2)) by @Ayush21-AI
+- reject TOON documents without one clear row array (#160) ([`4dc0b30`](https://github.com/com-vitthalmirji/toon4s/commit/4dc0b3080ab41b8b0569d3640bfdc8a0ac98dc6f)) by @Ayush21-AI
+- prevent raw placeholder replacement cascades ([`658c121`](https://github.com/com-vitthalmirji/toon4s/commit/658c121e1bc35c397903d22b02214befa3cd5e46)) by @anish1206
+- make JavaJsonTextSpec's EncodeError match exhaustive ([`8c95c89`](https://github.com/com-vitthalmirji/toon4s/commit/8c95c896f973c9cb3e99f63bb8f003b92461d254)) by @vim89
+- make macos-latest test leg non-blocking with a timeout ([`185412d`](https://github.com/com-vitthalmirji/toon4s/commit/185412dbe63fd54524ce59bc32d6134c116ece1b)) by @vim89
+- move macos-latest test to its own non-gating job ([`d1be65e`](https://github.com/com-vitthalmirji/toon4s/commit/d1be65e60fa8f79f8544211f3be4a05c084d455d)) by @vim89
+- remove unresolvable scaladoc links blocking publish ([`61dd5dd`](https://github.com/com-vitthalmirji/toon4s/commit/61dd5dd812191a8e44c7e24dd38507584c990268)) by @vim89
+- apply path expansion in Toon.decodeFrom (#146) ([`2c48c60`](https://github.com/com-vitthalmirji/toon4s/commit/2c48c60d4a529c81a954e2686880885c041f6e03)) by @saurabh12nxf
+- distinguish empty arrays from scalar and tabular [] cells (#153) ([`5631f35`](https://github.com/com-vitthalmirji/toon4s/commit/5631f35d0361f8d4eadfa8ad766b49940f889eae)) by @saurabh12nxf
+
+
+
+### Continuous Integration
+- skip advisory macOS job during workflow_call so release gate is not dragged down ([`542aa4e`](https://github.com/com-vitthalmirji/toon4s/commit/542aa4e473ac517cbc5bebb90dc6dc9b01c751c8)) by @vim89
+
+
+
+### Documentation
+- update CHANGELOG.md for main [skip ci] ([`eae9c8a`](https://github.com/com-vitthalmirji/toon4s/commit/eae9c8a6470c2caaf00598b4835d41bc99ec18b9)) by @github-actions[bot]
+
+
+
+### Features
+- convert between JSON text and TOON from Java (#159) ([`4ac2eb0`](https://github.com/com-vitthalmirji/toon4s/commit/4ac2eb0b1a4c11afaf62d9624e0086de691f9f0c)) by @Ayush21-AI
+- add encode-time value replacer ([`5596f65`](https://github.com/com-vitthalmirji/toon4s/commit/5596f6507214188edbf85ba8817dfc44cef0cf85)) by @anish1206
+- support nested field groups in tabular arrays (#148) ([`7ca9deb`](https://github.com/com-vitthalmirji/toon4s/commit/7ca9debd3fc28cae5eb0d8a89f3303fd1c35f226)) by @saurabh12nxf
+
+
+
+### Tests
+- normalize line endings in NestedTabularGroupsSpec encoder expectations (#148) ([`7b24ad5`](https://github.com/com-vitthalmirji/toon4s/commit/7b24ad58882385bf2f1fd5cf030a56ec61e7e984)) by @saurabh12nxf
+
+
+
+### Style
+- format encode-time replacer files ([`77ab14d`](https://github.com/com-vitthalmirji/toon4s/commit/77ab14d3816c2556260ce90b70623beb0d93f22e)) by @anish1206
+- format EmptyArrayAndCellParitySpec (#153) ([`63a83b9`](https://github.com/com-vitthalmirji/toon4s/commit/63a83b9d15191350b3ab96184bdeb8d70d21b731)) by @saurabh12nxf
+
+
 ## [0.9.6] - 2026-12-24
 
 
