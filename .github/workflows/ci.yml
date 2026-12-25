@@ -113,15 +113,17 @@ jobs:
       contents: read
     # macos-latest runners are a known scarce resource on GitHub's shared pool and can sit
     # queued with no runner ever assigned (steps: [], runner_name: "") for 15-20 minutes before
-    # being cancelled. A matrix leg with continue-on-error still rolls up into the matrix job's
-    # own result as "abandoned" rather than "success", which the strict equality check in
-    # "All checks pass" below rejects regardless of continue-on-error. So this runs as its own,
-    # fully separate job instead: it is not listed in that job's needs, and not required by the
-    # release gate, so GitHub's own runner-capacity availability can never block a merge or a
-    # release. toon4s has no macOS-specific code path to protect here.
+    # being cancelled. Keeping this job out of "All checks pass"'s needs stops it from blocking
+    # merges on GitHub's own macOS capacity, but it does NOT stop release.yml's own needs.ci.result
+    # check from seeing it: a reusable workflow's rolled-up result to an external caller reflects
+    # any contained job's failure regardless of that job's own continue-on-error, which still
+    # skipped Publish to Maven Central outright. So this additionally never runs at all when
+    # release.yml re-invokes this workflow via workflow_call: there is then nothing for that call
+    # to wait on or be dragged down by. It still runs, advisory only, on every direct push and PR.
+    # toon4s has no macOS-specific code path to protect here.
     continue-on-error: true
     timeout-minutes: 12
-    if: "!contains(github.event.head_commit.message, '[skip ci]') && !contains(github.event.head_commit.message, '[skip release]')"
+    if: "github.event_name != 'workflow_call' && !contains(github.event.head_commit.message, '[skip ci]') && !contains(github.event.head_commit.message, '[skip release]')"
     steps:
       - uses: actions/checkout@v5
 
