@@ -352,4 +352,64 @@ class KeyedTabularObjectsSpec extends ScalaCheckSuite {
     )
   }
 
+  test("streaming skips keyed entry rows containing brackets before subsequent tables") {
+    val mixed =
+      """m[2:]{v}:
+        |  k[x]: 3
+        |  k[1]: 4
+        |users[1]{id,name}:
+        |  1,Ada""".stripMargin
+    val decoded = decodeOk(mixed, strictOpts)
+    assertEquals(
+      decoded.asInstanceOf[JObj].value("m").asInstanceOf[JObj].value.keys.toVector,
+      Vector("k[x]", "k[1]"),
+    )
+
+    val tabularSeen = scala.collection.mutable.ArrayBuffer.empty[(Option[String], Vector[String])]
+    assertEquals(
+      Streaming.foreachTabular(new StringReader(mixed))((k, _, v) => tabularSeen += ((k, v))),
+      Right(()),
+    )
+    assertEquals(tabularSeen.toList, List((Some("users"), Vector("1", "Ada"))))
+
+    val arrayHeaders = scala.collection.mutable.ArrayBuffer.empty[Option[String]]
+    val arrayRows = scala.collection.mutable.ArrayBuffer.empty[Vector[String]]
+    assertEquals(
+      Streaming.foreachArrays(new StringReader(mixed))(
+        (_, h) => arrayHeaders += h.key,
+        (_, _, v) => arrayRows += v,
+      ),
+      Right(()),
+    )
+    assertEquals(arrayHeaders.toList, List(Some("users")))
+    assertEquals(arrayRows.toList, List(Vector("1", "Ada")))
+  }
+
+  test("rejects trailing tab after root keyed or keyless tabular header") {
+    List("[1:]{age}:\t\n  alice: 30", "[1]{age}:\t\n  30").foreach { bad =>
+      List(strictOpts, lenientOpts).foreach { opts =>
+        assert(assertDecodeFails(bad, opts).isInstanceOf[DecodeError.InvalidHeader])
+        val _ = intercept[DecodeError.InvalidHeader](ImmutableDecoders.decode(bad, opts))
+      }
+    }
+  }
+
+  test("rejects trailing content after root keyless and keyed tables in both decoders") {
+    val keylessTrailing =
+      """[1]{age}:
+        |  30
+        |extra: 1""".stripMargin
+    val keyedTrailing =
+      """[1:]{age}:
+        |  alice: 30
+        |extra: 1""".stripMargin
+
+    List(keylessTrailing, keyedTrailing).foreach { bad =>
+      List(strictOpts, lenientOpts).foreach { opts =>
+        assert(assertDecodeFails(bad, opts).isInstanceOf[DecodeError.Syntax])
+        val _ = intercept[DecodeError.Syntax](ImmutableDecoders.decode(bad, opts))
+      }
+    }
+  }
+
 }

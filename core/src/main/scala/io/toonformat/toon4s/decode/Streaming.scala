@@ -94,15 +94,28 @@ object Streaming {
         else (line.content, line.depth)
       Parser
         .parseTabularHeaderLine(content, Delimiter.Comma, options.strictness == Strictness.Strict)
-        .collect { case (parsed, _) if parsed.hasExplicitFields && !parsed.isKeyed => parsed.info }
-        .map { header =>
-          if (header.key.isEmpty && !isRoot)
-            Scope.reject(line, "Only the root table can go without a key")
-          Validation.validateDeclaredLength(header.length, options)
-          (header, Scope.open(cursor, depth + 1, options))
+        .flatMap {
+          case (parsed, _) if parsed.hasExplicitFields =>
+            val header = parsed.info
+            if (header.key.isEmpty && !isRoot)
+              Scope.reject(line, "Only the root table can go without a key")
+            Validation.validateDeclaredLength(header.length, options)
+            val scope = Scope.open(cursor, depth + 1, options)
+            if (parsed.isKeyed) {
+              skipScope(cursor, scope)
+              None
+            } else Some((header, scope))
+          case _ => None
         }
     }
   }
+
+  @tailrec
+  private def skipScope(cursor: LineCursor, scope: Scope): Unit =
+    if (scope.nextLine(cursor).isDefined) {
+      cursor.advance()
+      skipScope(cursor, scope)
+    }
 
   private def attempt[A](body: => A): Either[DecodeError, A] =
     Try(CountError.unwrap(body)).toEither.left.map {
