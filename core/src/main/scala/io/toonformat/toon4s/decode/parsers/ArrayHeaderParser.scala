@@ -315,7 +315,6 @@ object ArrayHeaderParser {
   def parseBracketSegment(
       seg: String,
       defaultDelim: Delimiter,
-      isStrict: Boolean = false,
   ): (Int, Delimiter) =
     readBracketSegment(seg, defaultDelim).fold(malformed, identity)
 
