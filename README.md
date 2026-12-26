@@ -149,6 +149,9 @@ val json = Toon.decode(toon).fold(throw _, identity)
 println(json)
 ```
 
+If you have the bytes of a document, pass them to `Toon.decodeBytes`. It returns an error when they are not valid UTF-8,
+while `new String(bytes, UTF_8)` would replace the bad bytes with U+FFFD.
+
 ### JVM ergonomics
 
 - Works with Scala 3.3.8 and Scala 2.13.18 (tested in CI).

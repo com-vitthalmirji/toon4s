@@ -1,6 +1,6 @@
 package io.toonformat.toon4s.spark.datasource
 
-import java.io.{BufferedReader, InputStreamReader}
+import java.io.BufferedReader
 import java.nio.charset.{CharacterCodingException, StandardCharsets}
 import java.util
 
@@ -11,6 +11,7 @@ import scala.util.{Try, Using}
 import io.toonformat.toon4s.{EncodeOptions, Toon}
 import io.toonformat.toon4s.JsonValue
 import io.toonformat.toon4s.JsonValue.{JArray, JObj}
+import io.toonformat.toon4s.internal.StrictUtf8
 import io.toonformat.toon4s.spark.SparkJsonInterop
 import org.apache.hadoop.conf.Configuration
 import org.apache.hadoop.fs.{FileStatus, FileSystem, Path}
@@ -245,9 +246,7 @@ final private[datasource] class ToonPartitionReaderFactory(conf: SerializableCon
 
     new PartitionReader[InternalRow] {
       private val stream = fs.open(path)
-      // A new decoder reports malformed input; passing the charset would replace it with U+FFFD
-      private val reader =
-        new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8.newDecoder()))
+      private val reader = new BufferedReader(StrictUtf8.reader(stream))
       private var consumed = false
       private var content = ""
 

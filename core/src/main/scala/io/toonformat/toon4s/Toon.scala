@@ -241,4 +241,31 @@ object Toon {
       case other            => DecodeError.Unexpected(other.getMessage)
     }
 
+  /**
+   * Decodes the bytes of a TOON document, which is always UTF-8.
+   *
+   * Bytes that are not valid UTF-8 are an error. Use this instead of
+   * `decode(new String(bytes, UTF_8))`, which replaces them with U+FFFD and decodes the damaged
+   * text.
+   *
+   * @param bytes
+   *   The whole document
+   * @param options
+   *   Decoding options
+   * @return
+   *   Right(jsonValue) on success, Left(error) on failure
+   *
+   * @example
+   *   {{{
+   * import java.nio.file.{Files, Paths}
+   *
+   * val result = Toon.decodeBytes(Files.readAllBytes(Paths.get("data.toon")))
+   *   }}}
+   */
+  def decodeBytes(
+      bytes: Array[Byte],
+      options: DecodeOptions = DecodeOptions(),
+  ): DecodeResult[JsonValue] =
+    internal.StrictUtf8.decode(bytes).flatMap(decode(_, options))
+
 }

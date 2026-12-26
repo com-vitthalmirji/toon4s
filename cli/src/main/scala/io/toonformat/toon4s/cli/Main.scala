@@ -1,11 +1,11 @@
 package io.toonformat.toon4s.cli
 
 import java.io.InputStream
-import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 
 import io.toonformat.toon4s._
+import io.toonformat.toon4s.internal.StrictUtf8
 import io.toonformat.toon4s.json.SimpleJson
 import io.toonformat.toon4s.util.EitherUtils._
 import scopt.{OEffect, OParser}
@@ -73,15 +73,11 @@ object Main {
   }
 
   // "-" reads standard input, so the CLI can sit in a pipeline
-  // Both branches fail on malformed UTF-8; new String(bytes, UTF_8) would replace it with U+FFFD
   private[cli] def readUtf8(path: Path, stdin: => InputStream = System.in): Either[String, String] =
     scala.util
-      .Try {
-        if (path.toString == "-")
-          StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(stdin.readAllBytes())).toString
-        else Files.readString(path, StandardCharsets.UTF_8)
-      }
+      .Try(if (path.toString == "-") stdin.readAllBytes() else Files.readAllBytes(path))
       .toEither
+      .flatMap(StrictUtf8.decode)
       .left
       .map(t => s"Failed to read input: ${t.getMessage}")
 
