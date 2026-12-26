@@ -310,7 +310,7 @@ object Main {
       d <- delimiters
       f <- foldingModes
     } yield base.copy(delimiter = d, keyFolding = f)
-    val normalized = io.toonformat.toon4s.internal.Normalize.toJson(scalaValue)
+    val normalized = io.toonformat.toon4s.internal.Normalize.toJson(scalaValue, base.maxDepth)
     val scored = candidates.map {
       opt =>
         val str = io.toonformat.toon4s.encode.Encoders.encode(normalized, opt)

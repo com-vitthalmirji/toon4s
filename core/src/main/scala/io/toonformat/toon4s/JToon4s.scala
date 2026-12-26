@@ -52,7 +52,7 @@ object JToon4s {
    *   The TOON text, or an [[error.EncodeError EncodeError]] when `json` is not valid JSON
    */
   def encodeJson(json: String, options: EncodeOptions): ToonResult[EncodeError, String] =
-    Try(SimpleJson.parse(json))
+    Try(SimpleJson.parse(json, options.maxDepth))
       .toEitherMap(t => EncodeError.Normalization(s"Invalid JSON input: ${t.getMessage}")) match {
     case Right(value) => encode(value, options)
     case Left(err)    => ToonResult.failure(err)

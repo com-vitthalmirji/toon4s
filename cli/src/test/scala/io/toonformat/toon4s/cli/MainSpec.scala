@@ -110,6 +110,14 @@ class MainSpec extends FunSuite {
     ).foreach(args => assertEquals(parse(args: _*), None, args.mkString(" ")))
   }
 
+  test("JSON that is nested too deep is reported") {
+    val input = tempFile(".json", "[" * 3000 + "1" + "]" * 3000)
+    assertEquals(
+      Main.run(parse("--encode", input.toString).get),
+      Left("Invalid JSON input: Exceeded maximum nesting depth of 1000 at position 1001"),
+    )
+  }
+
   // --- round trips -----------------------------------------------------------
 
   // returns the TOON written in between

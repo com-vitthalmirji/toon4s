@@ -3,8 +3,7 @@ package io.toonformat.toon4s
 import scala.util.Try
 
 import io.toonformat.toon4s.decode.Decoders
-import io.toonformat.toon4s.error.{DecodeError, EncodeError}
-import io.toonformat.toon4s.util.EitherUtils._
+import io.toonformat.toon4s.error.DecodeError
 
 /**
  * Main entry point for the TOON (Token-Oriented Object Notation) format.
@@ -68,12 +67,7 @@ object Toon {
    *   }}}
    */
   def encode(value: Any, options: EncodeOptions = EncodeOptions()): EncodeResult[String] =
-    for {
-      normalized <- Try(internal.Normalize.toJson(value)).toEitherMap(t =>
-        EncodeError.Normalization(t.getMessage)
-      )
-      out <- internal.Encoding.encode(normalized, options)
-    } yield out
+    internal.Encoding.encode(value, options)
 
   /**
    * Encodes a value to TOON format and writes to a Writer.
@@ -118,12 +112,7 @@ object Toon {
       out: java.io.Writer,
       options: EncodeOptions = EncodeOptions(),
   ): EncodeResult[Unit] =
-    for {
-      normalized <- Try(internal.Normalize.toJson(value)).toEitherMap(t =>
-        EncodeError.Normalization(t.getMessage)
-      )
-      _ <- internal.Encoding.encodeTo(normalized, out, options)
-    } yield ()
+    internal.Encoding.encodeTo(value, out, options)
 
   /**
    * Decodes a TOON string to a JsonValue.

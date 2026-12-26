@@ -5,8 +5,6 @@ import java.time.format.DateTimeFormatter
 
 import scala.jdk.CollectionConverters._
 
-import io.toonformat.toon4s.JsonValue._
-
 /**
  * Recognizes the `java.*` collection and value types that JToon4s callers (or Scala callers passing
  * Java values through) hand to the encoder. Kept separate from [[Normalize]] so its general-purpose
@@ -14,41 +12,23 @@ import io.toonformat.toon4s.JsonValue._
  */
 private[toon4s] object JavaNormalize {
 
-  def toJson(value: Any)(
-      recur: Any => JsonValue,
-      entriesToJObj: (() => Iterator[(Any, Any)]) => JsonValue,
-      bigIntToJson: BigInt => JsonValue,
-  ): Option[JsonValue] = value match {
-  case m: java.util.Map[_, _] =>
-    Some(entriesToJObj(() =>
-      m.entrySet.iterator.asScala.map(entry => (entry.getKey, entry.getValue))
-    ))
-  case it: java.lang.Iterable[_] =>
-    val iter = it.iterator.asScala
-    if (!iter.hasNext) Some(JArray(Vector.empty))
-    else {
-      val builder = Vector.newBuilder[JsonValue]
-      while (iter.hasNext) {
-        builder.addOne(recur(iter.next()))
-      }
-      Some(JArray(builder.result()))
-    }
-  case bd: java.math.BigDecimal =>
-    Some(JNumber(BigDecimal(bd)))
-  case bi: java.math.BigInteger =>
-    Some(bigIntToJson(BigInt(bi)))
-  case opt: java.util.Optional[_] =>
-    Some(if (opt.isPresent) recur(opt.get) else JNull)
+  /** The Scala value that stands for a Java one. The collections are views, nothing is copied. */
+  def toScala(value: Any): Option[Any] = value match {
+  case m: java.util.Map[_, _]     => Some(m.asScala)
+  case it: java.lang.Iterable[_]  => Some(it.asScala)
+  case bd: java.math.BigDecimal   => Some(BigDecimal(bd))
+  case bi: java.math.BigInteger   => Some(BigInt(bi))
+  case opt: java.util.Optional[_] => Some(if (opt.isPresent) Some(opt.get) else None)
   // A SQL date has no time and a SQL time has no date: toInstant throws on both.
   case date: java.sql.Date =>
-    Some(JString(date.toLocalDate.toString))
+    Some(date.toLocalDate.toString)
   case time: java.sql.Time =>
     // toLocalTime drops the milliseconds
     val millis = Math.floorMod(time.getTime, 1000L)
     val local = time.toLocalTime.plusNanos(millis * 1000000L)
-    Some(JString(DateTimeFormatter.ISO_LOCAL_TIME.format(local)))
+    Some(DateTimeFormatter.ISO_LOCAL_TIME.format(local))
   case date: java.util.Date =>
-    Some(JString(date.toInstant.toString))
+    Some(date.toInstant.toString)
   case _ =>
     None
   }
