@@ -155,7 +155,11 @@ object Main {
       strictness = asStrictness(config.strictness),
       expandPaths = asExpandPaths(config.expandPaths),
     )
-    if (!config.stats && options.expandPaths == PathExpansion.Off)
+    if (
+        !config.stats &&
+        options.strictness == Strictness.Strict &&
+        options.expandPaths == PathExpansion.Off
+    )
       runStreamingDecode(config, options)
     else
       for {
@@ -356,7 +360,7 @@ object Main {
         .action((_, c) => c.copy(mode = Some(DecodeMode)))
         .text(
           "Decode TOON input to JSON output (the default for a .toon input). " +
-            "Streams incrementally unless --stats or --expand-paths safe is set; " +
+            "Streams incrementally in strict mode unless --stats or --expand-paths safe is set; " +
             "late errors stop after already-emitted partial output."
         ),
       opt[String]('o', "output")

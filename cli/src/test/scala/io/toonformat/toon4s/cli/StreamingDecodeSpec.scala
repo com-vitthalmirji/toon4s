@@ -115,4 +115,21 @@ class StreamingDecodeSpec extends FunSuite {
     )
   }
 
+  test("lenient CLI decode preserves last-write-wins for repeated keys") {
+    val input = tempFile(".toon")
+    val output = tempFile(".json")
+    Files.write(input, "k: 1\nk: 2\n".getBytes(StandardCharsets.UTF_8))
+
+    val res = Main.run(
+      Main.Config(
+        mode = Some(Main.DecodeMode),
+        input = input,
+        output = Some(output),
+        strictness = "lenient",
+      )
+    )
+    assertEquals(res, Right(()))
+    assertEquals(new String(Files.readAllBytes(output), StandardCharsets.UTF_8), """{"k":2}""")
+  }
+
 }
