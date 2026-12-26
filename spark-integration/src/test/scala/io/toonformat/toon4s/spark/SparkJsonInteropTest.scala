@@ -326,6 +326,49 @@ class SparkJsonInteropTest extends SparkTestSuite {
     Vector.fill(10)(measure()).min
   }
 
+  test("jsonValueToRowSafe: an error names the column and not the value") {
+    val text = JString("ada")
+    val map = JObj(VectorMap("ada" -> JNumber(1)))
+    def mapOf(key: DataType): DataType = MapType(key, IntegerType)
+
+    List[(JsonValue, DataType, String)](
+      (text, IntegerType, "Invalid integer value"),
+      (text, LongType, "Invalid long value"),
+      (text, DoubleType, "Invalid double value"),
+      (text, BooleanType, "Invalid boolean value"),
+      (text, DateType, "Invalid date value"),
+      (text, TimestampType, "Invalid timestamp value"),
+      (text, TimestampNTZType, "Invalid timestamp value"),
+      (JString("a?"), BinaryType, "Invalid Base64 value"),
+      (map, mapOf(IntegerType), "Invalid integer value"),
+      (map, mapOf(BooleanType), "Invalid boolean map key"),
+      (map, mapOf(DecimalType(10, 2)), "Invalid decimal map key"),
+      (map, mapOf(DateType), "Invalid date map key"),
+      (map, mapOf(TimestampType), "Invalid timestamp value"),
+      (map, mapOf(BinaryType), "Unsupported MapType key type for decoding: binary"),
+    ).foreach {
+      case (value, dataType, reason) =>
+        val inner = StructType(Seq(StructField("inner", dataType)))
+        val outer = StructType(Seq(StructField("outer", inner)))
+        val row = JObj(VectorMap("outer" -> JObj(VectorMap("inner" -> value))))
+        assertEquals(
+          SparkJsonInterop.jsonValueToRowSafe(row, outer).left.map(_.message),
+          Left(
+            s"Failed to convert JsonValue to Row: Column 'outer': Column 'inner': $reason"
+          ),
+        )
+        intercept[IllegalArgumentException](SparkJsonInterop.jsonValueToRow(row, outer))
+    }
+  }
+
+  test("rowToJsonValueSafe: a failure from other code gives only its class") {
+    val schema = StructType(Seq(StructField("id", IntegerType)))
+    assertEquals(
+      SparkJsonInterop.rowToJsonValueSafe(Row("ada"), schema).left.map(_.message),
+      Left("Failed to convert Row to JsonValue: unexpected java.lang.ClassCastException"),
+    )
+  }
+
   test("jsonValueToValue: keep large integers as Long, not rounded Double") {
     val big = JNumber(BigDecimal(Long.MaxValue))
     assertEquals(SparkJsonInterop.jsonValueToValue(big), Long.MaxValue)

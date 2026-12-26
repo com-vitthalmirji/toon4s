@@ -305,7 +305,7 @@ class DecodeSpec extends FunSuite {
     val location = Some(ErrorLocation(2, 1, "key: 2"))
     assertEquals(
       strict,
-      Left(DecodeError.Syntax("Duplicate key 'key' at the same depth", location)),
+      Left(DecodeError.Syntax("Duplicate key at the same depth", location)),
     )
     assertEquals(lenient, Right(JObj(VectorMap("key" -> JNumber(BigDecimal(2))))))
   }

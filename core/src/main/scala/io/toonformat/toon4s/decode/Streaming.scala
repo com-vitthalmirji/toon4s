@@ -6,7 +6,7 @@ import scala.util.Try
 import io.toonformat.toon4s._
 import io.toonformat.toon4s.{Constants => C}
 import io.toonformat.toon4s.decode.parsers.{ArrayHeaderInfo, Token}
-import io.toonformat.toon4s.error.DecodeError
+import io.toonformat.toon4s.error.{DecodeError, MessageText}
 
 /**
  * Experimental streaming helpers for tabular arrays, implemented with total, tail-recursive
@@ -108,7 +108,7 @@ object Streaming {
     Try(CountError.unwrap(body)).toEither.left.map {
       case err: DecodeError => err
       case other            =>
-        DecodeError.Unexpected(s"Failed to parse streaming input: ${other.getMessage}")
+        DecodeError.Unexpected(s"Failed to parse streaming input: ${MessageText.reasonOf(other)}")
     }
 
 }

@@ -114,7 +114,7 @@ object ArrayHeaderParser {
       if (close < 0) malformed("The bracket segment is not closed")
       val segment = content.substring(open + 1, close)
       if (StringLiteralParser.findUnquotedChar(segment, C.Colon) >= 0)
-        malformed(s"Invalid array length: $segment")
+        malformed("Invalid array length")
 
       // The colon that makes this a header is not in the brackets, so something follows them
       (readBracketSegment(segment, defaultDelim), content.charAt(close + 1)) match {
@@ -271,7 +271,7 @@ object ArrayHeaderParser {
               "Delimiter mismatch: bracket and field-list segments must use the same delimiter"
             )
           else
-            malformed(s"Unexpected character '$ch' after nested field group '$groupName'")
+            malformed(s"Unexpected character after nested field group '$groupName'")
         }
       }
 
@@ -330,9 +330,9 @@ object ArrayHeaderParser {
     }
     if (seg.startsWith("#"))
       Left("[#N] length-marker syntax was removed in spec v2.0 and is not valid")
-    else if (digits.isEmpty || !digits.forall(isAsciiDigit)) Left(s"Invalid array length: $seg")
+    else if (digits.isEmpty || !digits.forall(isAsciiDigit)) Left("Invalid array length")
     else if (digits.length > 1 && digits.startsWith("0"))
-      Left(s"Array length with leading zeros is not allowed: [$seg]")
+      Left("Array length with leading zeros is not allowed")
     // A length over the Int range is more than the decoder can hold, so the count cannot match
     else Right((digits.toIntOption.getOrElse(Int.MaxValue), delimiter))
   }

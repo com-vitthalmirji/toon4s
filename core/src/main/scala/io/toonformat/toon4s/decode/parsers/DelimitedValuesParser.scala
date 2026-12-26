@@ -5,7 +5,7 @@ package parsers
 import scala.annotation.tailrec
 
 import io.toonformat.toon4s.{Delimiter, JsonValue}
-import io.toonformat.toon4s.error.DecodeError
+import io.toonformat.toon4s.error.{DecodeError, MessageText}
 
 /**
  * Parser for delimiter-separated values with quote awareness.
@@ -122,7 +122,7 @@ object DelimitedValuesParser {
     case JsonValue.JNull      => JsonValue.JNull
     case other                =>
       throw DecodeError.Syntax(
-        s"Tabular rows must contain primitive values, but found: $other"
+        s"Tabular rows must contain primitive values, but found: ${MessageText.kindOf(other)}"
       )
     }
 
