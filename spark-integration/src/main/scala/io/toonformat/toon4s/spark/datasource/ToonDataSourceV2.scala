@@ -400,18 +400,22 @@ final private[datasource] class ToonBatchWrite(
     val finalPath = new Path(outputPath)
     val tempPath = new Path(new Path(finalPath, "_temporary"), queryId)
     val fs = finalPath.getFileSystem(conf)
-    if (!fs.exists(tempPath)) return
 
     val moveResult = Try {
-      fs.listStatus(tempPath).foreach { part =>
-        val src = part.getPath
-        val dst = new Path(finalPath, src.getName)
-        if (!fs.rename(src, dst)) {
-          ToonDataSourceV2.raise[Unit](
-            ToonDataSourceV2.CommitFailure(s"Failed to rename $src to $dst")
-          )
+      // Without a staging directory nothing is staged, so a file that a message names is missing
+      val staged =
+        if (fs.exists(tempPath)) fs.listStatus(tempPath).map(_.getPath.getName).toSet
+        else Set.empty[String]
+      StagedMove
+        .plan(messages.toVector, tempPath, staged, finalPath)
+        .fold(ToonDataSourceV2.raise, identity)
+        .foreach { move =>
+          if (!fs.rename(move.from, move.to)) {
+            ToonDataSourceV2.raise[Unit](
+              ToonDataSourceV2.CommitFailure(s"Failed to rename ${move.from} to ${move.to}")
+            )
+          }
         }
-      }
     }.toEither
 
     val cleanupResult = Try {
@@ -426,6 +430,52 @@ final private[datasource] class ToonBatchWrite(
     val tempPath = new Path(new Path(outputPath, "_temporary"), queryId)
     val fs = tempPath.getFileSystem(conf)
     Try(fs.delete(tempPath, true)).failed.foreach(ToonDataSourceV2.raiseThrowable[Unit])
+  }
+
+}
+
+/** One staged file and its place in the output. */
+final private[datasource] case class StagedMove(from: Path, to: Path)
+
+private[datasource] object StagedMove {
+
+  /**
+   * The moves for the files that the commit messages name, or why none of them may be moved.
+   *
+   * Spark sends a message for each task attempt that it committed. The staging directory can also
+   * hold files of attempts that died or lost to another one; no message names those, so they are
+   * never moved.
+   *
+   * @param staged
+   *   the names of the files in the staging directory
+   */
+  def plan(
+      messages: Vector[WriterCommitMessage],
+      staging: Path,
+      staged: Set[String],
+      output: Path,
+  ): Either[ToonDataSourceV2.DataSourceError, Vector[StagedMove]] = {
+    val files = messages.collect {
+      case ToonWriterCommitMessage(paths) =>
+        paths.toVector.map(new Path(_))
+    }.flatten
+
+    def unknownMessage = messages.find {
+      case _: ToonWriterCommitMessage => false
+      case _                          => true
+    }.map(message => s"Unknown commit message: $message")
+    def outsideStaging =
+      files.find(_.getParent != staging).map(f => s"$f is not in the staging directory $staging")
+    // Files of one directory have different names, so only a repeated file can share a destination
+    def listedTwice = files.diff(files.distinct).headOption.map(f => s"$f is listed twice")
+    def missing = files.find(f => !staged(f.getName)).map(f => s"$f is missing")
+
+    unknownMessage
+      .orElse(outsideStaging)
+      .orElse(listedTwice)
+      .orElse(missing)
+      .map(ToonDataSourceV2.CommitFailure(_))
+      .toLeft(files.map(f => StagedMove(f, new Path(output, f.getName))))
   }
 
 }
