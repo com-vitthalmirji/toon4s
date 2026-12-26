@@ -10,7 +10,7 @@ import io.toonformat.toon4s.error.DecodeError
 
 /**
  * Streaming decoders for TOON inputs, implemented with demand-driven line reads and tail-recursive
- * or immutable-transition state so memory stays bounded by nesting depth and the active row.
+ * or immutable-transition state.
  *
  * Existing tabular callbacks (`foreachTabular`, `foreachArrays`) keep their signatures and now read
  * incrementally without buffering the whole input first. [[events]] generalizes streaming to full
@@ -32,10 +32,12 @@ object Streaming {
    * Streams any TOON document (objects, nested objects, inline/list/tabular arrays, primitives) as
    * demand-driven [[JsonEvent]] items.
    *
-   * ==Resource ownership==
-   * Reads lazily from `in` only as items are pulled via `hasNext`/`next`, buffering at most the
-   * nesting stack and current in-flight line/row. The caller owns `in` and is responsible for
-   * closing it.
+   * ==Resource ownership and memory bound==
+   * Reads lazily from `in` only as items are pulled via `hasNext`/`next`. Buffered state is bounded
+   * by `nesting depth + largest active token or row`, plus in [[Strictness.Strict]] mode the key
+   * names of currently open object frames (`seenKeys`) needed to enforce duplicate-key rejection
+   * without materializing values; [[Strictness.Lenient]] retains no key set. The caller owns `in`
+   * and is responsible for closing it.
    *
    * ==Error and partial output semantics==
    * Decode or I/O errors are returned as a terminal `Left(error)` item, after which iteration ends

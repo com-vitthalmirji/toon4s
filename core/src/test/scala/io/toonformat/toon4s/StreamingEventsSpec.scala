@@ -440,6 +440,33 @@ class StreamingEventsSpec extends ScalaCheckSuite {
     assert(maxTokenBytes < 32, s"Unexpectedly large in-flight token length: $maxTokenBytes")
   }
 
+  test(
+    "wide flat objects detect late duplicate keys strictly and stream uncapped in lenient mode"
+  ) {
+    val keyCount = 2000
+    val wideLines = (1 to keyCount).map(i => s"k$i: $i").mkString("\n")
+    val dupInput = s"$wideLines\nk1: 9999\n"
+
+    val strictRes = reconstruct(Streaming.events(new StringReader(dupInput), DecodeOptions()))
+    strictRes match {
+    case Left(err: DecodeError.Syntax) =>
+      assertEquals(err.location.map(_.line), Some(keyCount + 1))
+    case other =>
+      fail(s"Expected strict duplicate-key Syntax error at line ${keyCount + 1}, got $other")
+    }
+
+    val lenientRes = reconstruct(
+      Streaming.events(
+        new StringReader(dupInput),
+        DecodeOptions(strictness = Strictness.Lenient),
+      )
+    )
+    assertEquals(
+      lenientRes,
+      Toon.decode(dupInput, DecodeOptions(strictness = Strictness.Lenient)),
+    )
+  }
+
   test("foreachTabular and foreachArrays return Left rather than throwing on bad line after skip") {
     val badInput = "foo: bar\n\tbad: 1\n"
     val tabRes = Streaming.foreachTabular(new StringReader(badInput))((_, _, _) => ())
