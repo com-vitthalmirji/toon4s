@@ -33,7 +33,7 @@ object Encoders {
     val folded = applyKeyFolding(value, options)
     folded match {
     case JNull | JBool(_) | JNumber(_) | JString(_) =>
-      out.write(encodePrimitive(folded, options.delimiter))
+      out.write(encodeRootPrimitive(folded, options.delimiter))
     case JArray(values) =>
       val writer = new StreamLineWriter(options.indent, out)
       encodeArray(None, values, writer, 0, options)
@@ -47,7 +47,7 @@ object Encoders {
     val folded = applyKeyFolding(value, options)
     folded match {
     case JNull | JBool(_) | JNumber(_) | JString(_) =>
-      encodePrimitive(folded, options.delimiter)
+      encodeRootPrimitive(folded, options.delimiter)
     case JArray(values) =>
       val writer = new LineWriter(options.indent)
       encodeArray(None, values, writer, 0, options)

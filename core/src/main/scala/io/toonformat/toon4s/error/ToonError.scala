@@ -61,7 +61,7 @@ object EncodeError {
    * Failed to normalize a Scala value to JsonValue.
    *
    * This occurs when encoding unsupported types (e.g., functions, threads, custom classes without
-   * proper conversion).
+   * proper conversion), and when a string or a key has an unpaired surrogate.
    *
    * @param message
    *   Error description
