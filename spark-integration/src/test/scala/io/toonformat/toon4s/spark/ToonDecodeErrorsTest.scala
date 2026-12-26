@@ -41,7 +41,7 @@ class ToonDecodeErrorsTest extends SparkTestSuite {
     assertEquals(result.rows.schema, schema)
     result.errors.take(100).toList match {
     case List(ToonDocumentError(document, error: SparkToonError.DecodingError)) =>
-      assertEquals(document, missingCell)
+      assertEquals(document, Some(missingCell))
       assert(error.message.contains("TOON decoding failed"), error.message)
     case other => fail(s"expected one DecodingError, got $other")
     }
@@ -76,14 +76,14 @@ class ToonDecodeErrorsTest extends SparkTestSuite {
 
     assertEquals(ids(result), (1 to 40).toSet)
     val errors = result.errors.repartition(3).take(100)
-    assertEquals(errors.map(_.document).toList.sorted, bad.toList.sorted)
+    assertEquals(errors.flatMap(_.document).toList.sorted, bad.toList.sorted)
   }
 
   test("a document without a clear row array and a null are errors too") {
     val result = decode(dataset(noRows, ada, null))
 
     assertEquals(ids(result), Set(1))
-    val messages = result.errors.take(100).map(e => Option(e.document) -> e.error.message).toMap
+    val messages = result.errors.take(100).map(e => e.document -> e.error.message).toMap
     assertEquals(
       messages,
       Map(
@@ -99,12 +99,15 @@ class ToonDecodeErrorsTest extends SparkTestSuite {
     assertEquals(result.errors.count(), 2L)
   }
 
-  test("errors can be saved as columns") {
-    import org.apache.spark.sql.functions.col
-    val table = decode(dataset(ada, noRows)).errors
-      .map(e => (e.document, e.error.message))(Encoders.tuple(Encoders.STRING, Encoders.STRING))
+  test("errors can be saved as columns, a missing document as null") {
+    val session = spark
+    import session.implicits._
+    val table = decode(dataset(ada, noRows, null)).errors
+      .map(e => (e.document, e.error.message))
       .toDF("document", "error")
-    assertEquals(table.select(col("document")).take(100).toList, List(Row(noRows)))
+
+    assertEquals(table.schema("document"), StructField("document", StringType, nullable = true))
+    assertEquals(table.select("document").take(100).toList, List(Row(noRows), Row(null)))
   }
 
 }

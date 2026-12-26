@@ -20,8 +20,8 @@ final case class ToonDecodeResult(rows: DataFrame, errors: Dataset[ToonDocumentE
  * repartition.
  *
  * @param document
- *   The text of the document, `null` if the dataset had a null there
+ *   The text of the document, `None` if the dataset had a null there
  * @param error
  *   Why it could not be decoded
  */
-final case class ToonDocumentError(document: String, error: SparkToonError)
+final case class ToonDocumentError(document: Option[String], error: SparkToonError)
