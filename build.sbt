@@ -120,7 +120,14 @@ lazy val core = (project in file("core"))
       // A private class of the decoder
       ProblemFilters.exclude[MissingClassProblem](
         "io.toonformat.toon4s.decode.Decoders$KeyValueParse*"
-      )
+      ),
+      // Remove the unused strictness argument from the public bracket-segment parser.
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "io.toonformat.toon4s.decode.parsers.ArrayHeaderParser.parseBracketSegment"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "io.toonformat.toon4s.decode.parsers.ArrayHeaderParser.parseBracketSegment$default$3"
+      ),
     ),
   )
 
