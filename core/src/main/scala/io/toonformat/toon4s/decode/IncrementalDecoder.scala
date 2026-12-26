@@ -26,9 +26,13 @@ private[decode] object IncrementalDecoder {
   private type Header = (ParsedTabularHeader, Option[String])
 
   sealed private trait RowOp
+
   final private case class RowField(field: TabularField) extends RowOp
+
   private case object RowOpenObj extends RowOp
+
   private case object RowCloseObj extends RowOp
+
   private case object RowLeafVal extends RowOp
 
   sealed private trait Frame
