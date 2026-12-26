@@ -75,11 +75,11 @@ class ToonDataSourceV2AbortTest extends SparkTestSuite {
   private def localConf: Configuration = new Configuration(spark.sparkContext.hadoopConfiguration)
 
   private def batchWrite(output: JPath, queryId: String): ToonBatchWrite =
-    new ToonBatchWrite(queryId, output.toUri.toString, "rows", 1, schema, localConf)
+    new ToonBatchWrite(queryId, new Path(output.toUri), "rows", 1, schema, localConf)
 
   private def factory(output: JPath, queryId: String): ToonDataWriterFactory =
     new ToonDataWriterFactory(
-      output.toUri.toString,
+      new Path(output.toUri),
       queryId,
       "rows",
       1,
