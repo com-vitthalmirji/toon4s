@@ -124,7 +124,7 @@ object ArrayHeaderParser {
         val key = parseHeaderKey(content.substring(0, open))
         val (fieldTree, hasExplicitFields, colon) =
           parseFieldList(content, close + 1, delimiter, isStrict)
-        val inline = Some(content.substring(colon + 1).trim).filter(_.nonEmpty)
+        val inline = Some(Token.trim(content.substring(colon + 1))).filter(_.nonEmpty)
         if (hasExplicitFields && inline.nonEmpty)
           malformed("A header with a field list cannot have values on the same line")
         val info = ArrayHeaderInfo(key, length, delimiter, TabularLayout.leafNames(fieldTree))
@@ -156,12 +156,6 @@ object ArrayHeaderParser {
       malformed("Whitespace between a key and its bracket segment is not allowed")
     else Some(StringLiteralParser.parseStringLiteral(token))
 
-  private def skipSpaces(content: String, start: Int): Int = {
-    var i = start
-    while (i < content.length && content.charAt(i) == C.Space) i += 1
-    i
-  }
-
   private def isOtherDelimiter(ch: Char, active: Delimiter): Boolean =
     (ch == C.Comma || ch == C.Tab || ch == C.Pipe) && ch != active.char
 
@@ -192,7 +186,7 @@ object ArrayHeaderParser {
       @tailrec
       def step(state: FieldParseState): (Vector[TabularField], Int) = state match {
       case ReadField(rawPos, built, seen, parents) =>
-        val pos = skipSpaces(content, rawPos)
+        val pos = Token.skipSpaces(content, rawPos)
         if (pos >= len) malformed("The field list is not closed")
         val ch = content.charAt(pos)
         if (ch == C.CloseBrace || ch == delimChar)
@@ -265,7 +259,7 @@ object ArrayHeaderParser {
         case FieldLevel(pBuilt, pSeen, groupName, groupQuoted) :: rest =>
           val group = TabularField.Group(groupName, completed, groupQuoted)
           val nextPBuilt = pBuilt :+ group
-          val nextPos = skipSpaces(content, afterClosePos)
+          val nextPos = Token.skipSpaces(content, afterClosePos)
           if (nextPos >= len) malformed("The field list is not closed")
           val ch = content.charAt(nextPos)
           if (ch == delimChar)
@@ -367,8 +361,10 @@ object ArrayHeaderParser {
    * isArrayHeaderAfterHyphen("[no colon")   // false
    *   }}}
    */
-  def isArrayHeaderAfterHyphen(content: String): Boolean =
-    content.trim.startsWith("[") && StringLiteralParser.findUnquotedChar(content, C.Colon) != -1
+  def isArrayHeaderAfterHyphen(content: String): Boolean = {
+    val colon = StringLiteralParser.findUnquotedChar(content, C.Colon)
+    colon >= 0 && Token.trim(content).startsWith("[")
+  }
 
   /**
    * Check if content after a list hyphen is an object field.

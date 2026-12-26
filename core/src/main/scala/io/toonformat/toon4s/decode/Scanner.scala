@@ -1,8 +1,12 @@
 package io.toonformat.toon4s
 package decode
 
+import scala.annotation.tailrec
+
 import io.toonformat.toon4s.{Constants => C}
+import io.toonformat.toon4s.decode.parsers.Token
 import io.toonformat.toon4s.error.{DecodeError, ErrorLocation}
+import io.toonformat.toon4s.internal.UnicodeText
 
 final case class ParsedLine(raw: String, depth: Int, indent: Int, content: String, lineNumber: Int)
 
@@ -43,20 +47,40 @@ final class LineCursor(
 
 object Scanner {
 
-  import java.io.BufferedReader
   import java.io.Reader
 
   def toParsedLines(src: String, indentSize: Int, strict: Boolean): ScanResult =
     scan(src.split("\n", -1).iterator, indentSize, strict)
 
-  def toParsedLines(reader: Reader, indentSize: Int, strict: Boolean): ScanResult = {
-    val in = new BufferedReader(reader)
-    scan(Iterator.continually(in.readLine()).takeWhile(_ != null), indentSize, strict)
+  def toParsedLines(reader: Reader, indentSize: Int, strict: Boolean): ScanResult =
+    scan(readLines(reader), indentSize, strict)
+
+  /** Splits at LF only. `BufferedReader.readLine` splits at a CR too, but there it is content. */
+  private def readLines(reader: Reader): Iterator[String] = {
+    val buffer = new Array[Char](8192)
+
+    // `chunk` is the text that was read last, and the next line starts in it at `from`
+    @tailrec
+    def nextLine(chunk: String, from: Int, line: StringBuilder): Option[(String, (String, Int))] = {
+      val end = chunk.indexOf(C.Newline.toInt, from)
+      if (end >= 0) Some(line.append(chunk.substring(from, end)).result() -> (chunk -> (end + 1)))
+      else {
+        line.append(chunk.substring(from))
+        val count = reader.read(buffer)
+        if (count >= 0) nextLine(new String(buffer, 0, count), 0, line)
+        else Some(line.result() -> ("" -> 0)).filter(_ => line.nonEmpty)
+      }
+    }
+
+    Iterator.unfold("" -> 0) { case (chunk, from) => nextLine(chunk, from, new StringBuilder) }
   }
 
   private def scan(source: Iterator[String], indentSize: Int, strict: Boolean): ScanResult = {
     val (blanks, lines) = source.zipWithIndex
-      .map { case (raw, index) => toLine(raw, index + 1, indentSize, strict) }
+      .map {
+        case (raw, 0)     => toLine(raw.stripPrefix(C.ByteOrderMark), 1, indentSize, strict)
+        case (raw, index) => toLine(raw, index + 1, indentSize, strict)
+      }
       .toVector
       .partitionMap(identity)
     ScanResult(lines, blanks)
@@ -77,8 +101,8 @@ object Scanner {
     val indentation = raw.takeWhile(ch => ch == C.Space || ch == C.Tab)
     val tabs = indentation.count(_ == C.Tab)
     val spaces = indentation.length - tabs
-    val content = raw.substring(indentation.length).stripSuffix("\r")
-    val blank = content.trim.isEmpty
+    val content = Token.trimEnd(raw.substring(indentation.length).stripSuffix("\r"))
+    val blank = content.isEmpty
 
     def reject(message: String, column: Int) =
       throw DecodeError.Syntax(message, Some(ErrorLocation(lineNumber, column, raw)))
@@ -92,6 +116,9 @@ object Scanner {
         s"Indentation must be exact multiple of $indentSize, but found $spaces spaces",
         spaces + 1,
       )
+    val unpaired = UnicodeText.unpairedSurrogate(raw)
+    if (unpaired >= 0)
+      reject(s"Unpaired surrogate ${UnicodeText.codeUnit(raw, unpaired)}", unpaired + 1)
 
     val depth = tabs + spaces / indentSize
     if (blank) Left(BlankLine(lineNumber, indentation.length, depth))

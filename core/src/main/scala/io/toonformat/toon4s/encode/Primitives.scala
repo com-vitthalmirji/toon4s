@@ -1,15 +1,14 @@
 package io.toonformat.toon4s
 package encode
 
+import scala.annotation.tailrec
+
 import io.toonformat.toon4s.{Constants => C, Delimiter}
 import io.toonformat.toon4s.JsonValue._
-import io.toonformat.toon4s.internal.ShortestDecimal
+import io.toonformat.toon4s.error.EncodeError
+import io.toonformat.toon4s.internal.{ShortestDecimal, UnicodeText}
 
 private[toon4s] object Primitives {
-
-  // Hoisted to object level to avoid recreation per call
-  // Hot path optimization - this Set was being created millions of times during encoding
-  private val structuralChars = Set('"', '\\', '[', ']', '{', '}', '\n', '\r', '\t')
 
   def encodePrimitive(p: JsonValue, delim: Delimiter): String = p match {
   case JNull      => C.NullLiteral
@@ -23,32 +22,49 @@ private[toon4s] object Primitives {
     if (isSafeUnquoted(s, delim)) s else quoteAndEscape(s)
   }
 
-  /**
-   * Quote and escape a string in a single pass, avoiding intermediate allocations.
-   *
-   * Merges quoting and escaping into one operation to eliminate intermediate StringBuilder
-   * allocations. Hot path optimization - called for every string value that needs quoting during
-   * encoding.
-   *
-   * @param s
-   *   The string to quote and escape
-   * @return
-   *   Quoted and escaped string
-   */
+  /** Like `encodePrimitive`, for a document that is only this value. */
+  def encodeRootPrimitive(p: JsonValue, delim: Delimiter): String = p match {
+  // Without quotes the decoder would take the first character for a byte-order mark
+  case JString(s) if s.startsWith(C.ByteOrderMark) => quoteAndEscape(s)
+  case _                                           => encodePrimitive(p, delim)
+  }
+
   def quoteAndEscape(s: String): String = {
-    val builder = new StringBuilder(s.length + 18)
-    builder.append('"')
-    s.foreach {
-      case '\\'             => builder.append("\\\\")
-      case '"'              => builder.append("\\\"")
-      case '\n'             => builder.append("\\n")
-      case '\r'             => builder.append("\\r")
-      case '\t'             => builder.append("\\t")
-      case c if c.isControl => builder.append(f"\\u${c.toInt}%04x")
-      case c                => builder.append(c)
-    }
-    builder.append('"')
-    builder.result()
+    val out = new java.lang.StringBuilder(s.length + 18)
+    appendQuoted(s, out)
+    out.toString
+  }
+
+  /**
+   * Writes `s` in quotes, with the escapes of spec section 7.1. A `StringBuilder` and a `Writer`
+   * are both `Appendable`, so `encode` and `encodeTo` share this.
+   */
+  private def appendQuoted(s: String, out: Appendable): Unit = {
+    val unpaired = UnicodeText.unpairedSurrogate(s)
+    if (unpaired >= 0)
+      throw EncodeError.Normalization(
+        s"Cannot encode a string with the unpaired surrogate ${UnicodeText.codeUnit(s, unpaired)}"
+      )
+
+    @tailrec
+    def loop(i: Int): Unit =
+      if (i < s.length) {
+        s.charAt(i) match {
+        case '\\'         => out.append("\\\\")
+        case '"'          => out.append("\\\"")
+        case '\n'         => out.append("\\n")
+        case '\r'         => out.append("\\r")
+        case '\t'         => out.append("\\t")
+        case c if c < ' ' => out.append(f"\\u${c.toInt}%04x")
+        case c            => out.append(c)
+        }
+        loop(i + 1)
+      }
+
+    out.append('"')
+    loop(0)
+    out.append('"')
+    ()
   }
 
   // Spec section 2 requires plain decimal for zero and for 1e-6 <= |n| < 1e21, and permits an
@@ -213,112 +229,59 @@ private[toon4s] object Primitives {
     }
   }
 
-  def isSafeUnquoted(value: String, delim: Delimiter): Boolean = {
-    val passesBasicChecks =
-      value.nonEmpty &&
-        !Character.isWhitespace(value.charAt(0)) &&
-        !Character.isWhitespace(value.charAt(value.length - 1)) &&
-        !value.contains(':') &&
-        !value.contains(delim.char) &&
-        !value.startsWith(C.ListItemMarker)
-    passesBasicChecks &&
-    !isBooleanOrNull(value) &&
-    !isNumericLike(value) &&
-    !value.exists(structuralChars.contains) &&
-    !value.exists(_ < ' ')
+  /** Whether a decoder reads `value` back without quotes (spec section 7.2). */
+  def isSafeUnquoted(value: String, delim: Delimiter): Boolean =
+    value.nonEmpty &&
+      value.charAt(0) != C.Space &&
+      value.charAt(value.length - 1) != C.Space &&
+      !value.startsWith(C.ListItemMarker) &&
+      !isBooleanOrNull(value) &&
+      !isNumericLike(value) &&
+      hasNoSyntax(value, delim.char)
+
+  // An unpaired surrogate counts as unsafe, so that it always ends up in appendQuoted
+  private def hasNoSyntax(value: String, delim: Char): Boolean = {
+    @tailrec
+    def loop(i: Int): Boolean =
+      if (i >= value.length) true
+      else
+        value.charAt(i) match {
+        case ':' | '"' | '\\' | '[' | ']' | '{' | '}' => false
+        case c if c < ' ' || c == delim               => false
+        case c if Character.isSurrogate(c)            =>
+          if (UnicodeText.startsPair(value, i)) loop(i + 2) else false
+        case _ => loop(i + 1)
+        }
+    loop(0)
   }
 
   private def isBooleanOrNull(value: String): Boolean =
     value == C.TrueLiteral || value == C.FalseLiteral || value == C.NullLiteral
 
-  // Hand-rolled scan equivalent to "^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$". Avoids a regex Matcher
+  // Hand-rolled scan equivalent to "^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$". Avoids a regex Matcher
   // per value on the encode hot path.
-  private def isPlainNumeric(value: String): Boolean = {
-    val n = value.length
-    if (n == 0) false
+  private def isNumericLike(value: String): Boolean = {
+    def isAt(i: Int, a: Char, b: Char): Boolean =
+      i < value.length && (value.charAt(i) == a || value.charAt(i) == b)
+    def skipSign(i: Int): Int = if (isAt(i, '+', '-')) i + 1 else i
+    @tailrec
+    def skipDigits(i: Int): Int =
+      if (i < value.length && isAsciiDigit(value.charAt(i))) skipDigits(i + 1) else i
+
+    // Digits have to follow at `start`, and nothing may follow them
+    def isRestDigits(start: Int): Boolean =
+      start < value.length && skipDigits(start) == value.length
+
+    val start = skipSign(0)
+    val intEnd = skipDigits(start)
+    if (intEnd == start) false
     else {
-      var i = 0
-      if (value.charAt(0) == '-') i += 1
-      val intStart = i
-      while (i < n && isAsciiDigit(value.charAt(i))) i += 1
-      if (i == intStart) false
-      else {
-        if (i < n && value.charAt(i) == '.') {
-          i += 1
-          val fracStart = i
-          while (i < n && isAsciiDigit(value.charAt(i))) i += 1
-          if (i == fracStart) return false
-        }
-        if (i < n && (value.charAt(i) == 'e' || value.charAt(i) == 'E')) {
-          i += 1
-          if (i < n && (value.charAt(i) == '+' || value.charAt(i) == '-')) i += 1
-          val expStart = i
-          while (i < n && isAsciiDigit(value.charAt(i))) i += 1
-          if (i == expStart) return false
-        }
-        i == n
-      }
+      val fraction = if (isAt(intEnd, '.', '.')) intEnd + 1 else intEnd
+      val end = skipDigits(fraction)
+      val fractionHasDigits = fraction == intEnd || end > fraction
+      fractionHasDigits &&
+      (end == value.length || isAt(end, 'e', 'E') && isRestDigits(skipSign(end + 1)))
     }
-  }
-
-  // Equivalent to "^0\d+$": a leading zero followed by one or more digits.
-  private def isLeadingZeroNumber(value: String): Boolean = {
-    val n = value.length
-    if (n < 2 || value.charAt(0) != '0') false
-    else {
-      var i = 1
-      var ok = true
-      while (ok && i < n) {
-        if (!isAsciiDigit(value.charAt(i))) ok = false
-        i += 1
-      }
-      ok
-    }
-  }
-
-  private def isNumericLike(value: String): Boolean =
-    isPlainNumeric(value) || isLeadingZeroNumber(value)
-
-  /**
-   * Escape a string by converting special characters to escape sequences.
-   *
-   * ==Pure Function - Virtual Thread Friendly==
-   * Uses local StringBuilder instead of ThreadLocal for compatibility with Java virtual threads
-   * (Project Loom).
-   *
-   * ThreadLocal can cause issues with virtual threads because:
-   *   - Virtual threads are cheap and numerous
-   *   - ThreadLocal creates one value per thread
-   *   - Can lead to memory leaks with many virtual threads
-   *
-   * ==Performance Strategy==
-   * Pre-allocates StringBuilder with estimated capacity to minimize resizing.
-   *
-   * @param s
-   *   The string to escape
-   * @return
-   *   Escaped string with special characters converted
-   *
-   * @example
-   *   {{{
-   * escapeString("hello\nworld")  // "hello\\nworld"
-   * escapeString("say \"hi\"")    // "say \\\"hi\\\""
-   *   }}}
-   */
-  def escapeString(s: String): String = {
-    // Pre-allocate with estimated capacity (most strings don't need escaping)
-    // This reduces allocations without ThreadLocal complexity
-    val builder = new StringBuilder(s.length + 16)
-    s.foreach {
-      case '\\'             => builder.append("\\\\")
-      case '"'              => builder.append("\\\"")
-      case '\n'             => builder.append("\\n")
-      case '\r'             => builder.append("\\r")
-      case '\t'             => builder.append("\\t")
-      case c if c.isControl => builder.append(f"\\u${c.toInt}%04x")
-      case c                => builder.append(c)
-    }
-    builder.result()
   }
 
   // Writer-based primitive emission (avoids intermediate strings)
@@ -330,29 +293,7 @@ private[toon4s] object Primitives {
   case other      => throw new IllegalArgumentException(s"Not a primitive: $other")
   }
 
-  def writeStringLiteral(s: String, delim: Delimiter, out: java.io.Writer): Unit = {
-    if (isSafeUnquoted(s, delim)) out.write(s)
-    else {
-      out.write('"')
-      writeEscaped(s, out)
-      out.write('"')
-    }
-  }
-
-  private def writeEscaped(s: String, out: java.io.Writer): Unit = {
-    var i = 0
-    while (i < s.length) {
-      s.charAt(i) match {
-      case '\\'             => out.write("\\\\")
-      case '"'              => out.write("\\\"")
-      case '\n'             => out.write("\\n")
-      case '\r'             => out.write("\\r")
-      case '\t'             => out.write("\\t")
-      case c if c.isControl => out.write(f"\\u${c.toInt}%04x")
-      case c                => out.write(c)
-      }
-      i += 1
-    }
-  }
+  def writeStringLiteral(s: String, delim: Delimiter, out: java.io.Writer): Unit =
+    if (isSafeUnquoted(s, delim)) out.write(s) else appendQuoted(s, out)
 
 }

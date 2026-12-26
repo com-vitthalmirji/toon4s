@@ -7,6 +7,7 @@ import scala.collection.immutable.VectorMap
 import io.toonformat.toon4s.{DecodeOptions, Delimiter, JsonValue, Strictness}
 import io.toonformat.toon4s.JsonValue.{JArray, JNull, JObj, JString}
 import io.toonformat.toon4s.decode.cursor.ImmutableLineCursor
+import io.toonformat.toon4s.decode.parsers.Token
 import io.toonformat.toon4s.error.DecodeError
 import io.toonformat.toon4s.internal.{ParsedTabularHeader, TabularLayout}
 
@@ -99,16 +100,15 @@ object ImmutableDecoders {
           result
         case None =>
           if (scan.lines.length == 1 && !isKeyValueLine(first))
-            parsePrimitiveWithValidation(first.content.trim, options)
+            parsePrimitiveWithValidation(first.content, options)
           else {
             val (obj, _) = decodeObject(cursor, 0, options)
             obj
           }
         }
       case Some(line) if scan.lines.length == 1 && !isKeyValueLine(line) =>
-        val trimmed = line.content.trim
-        if (trimmed == "[]") JArray(Vector.empty)
-        else parsePrimitiveWithValidation(trimmed, options)
+        if (line.content == "[]") JArray(Vector.empty)
+        else parsePrimitiveWithValidation(line.content, options)
       case _ =>
         val (obj, _) = decodeObject(cursor, 0, options)
         obj
@@ -255,7 +255,7 @@ object ImmutableDecoders {
         (KeyValueParse(header.info.key.get, value, baseDepth), finalCursor)
       case _ =>
         val (key, restIdx) = Parser.parseKeyToken(line.content, 0)
-        val rest = line.content.substring(restIdx).trim
+        val rest = Token.trim(line.content.substring(restIdx))
 
         if (rest == "[]") (KeyValueParse(key, JArray(Vector.empty), baseDepth), nextCursor)
         else if (rest.nonEmpty) {
@@ -327,7 +327,7 @@ object ImmutableDecoders {
         // Object or primitive
         if (isKeyValueLine(line)) decodeObject(cursor, depth, options)
         else {
-          val value = parsePrimitiveWithValidation(content.trim, options)
+          val value = parsePrimitiveWithValidation(content, options)
           (value, cursor.advance)
         }
       }
@@ -378,7 +378,7 @@ object ImmutableDecoders {
       // Inline array: arr[3]: 1,2,3
       val tokens = Parser.parseDelimitedValues(values, info.delimiter)
       Validation.assertExpectedCount(tokens.length, info.length, "array items")
-      val elements = tokens.map(t => parsePrimitiveWithValidation(t.trim, options))
+      val elements = tokens.map(parsePrimitiveWithValidation(_, options))
       (JArray(elements), cursor)
 
     case None if header.hasExplicitFields =>

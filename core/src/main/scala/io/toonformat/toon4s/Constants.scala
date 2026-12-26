@@ -34,6 +34,9 @@ private[toon4s] object Constants {
 
   val Tab = '\t'
 
+  /** U+FEFF is this mark at the start of a document, and content everywhere else. */
+  val ByteOrderMark = "\ufeff"
+
   val NullLiteral = "null"
 
   val TrueLiteral = "true"

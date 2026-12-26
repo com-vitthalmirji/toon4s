@@ -92,7 +92,8 @@ object Toon {
    * @param options
    *   Encoding options
    * @return
-   *   Right(()) on success, Left(error) on failure
+   *   Right(()) on success, Left(error) on failure. After a failure, part of the document may
+   *   already be in `out`.
    *
    * @example
    *   {{{

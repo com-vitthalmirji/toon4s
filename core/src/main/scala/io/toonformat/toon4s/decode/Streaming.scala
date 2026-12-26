@@ -5,7 +5,7 @@ import scala.util.Try
 
 import io.toonformat.toon4s._
 import io.toonformat.toon4s.{Constants => C}
-import io.toonformat.toon4s.decode.parsers.ArrayHeaderInfo
+import io.toonformat.toon4s.decode.parsers.{ArrayHeaderInfo, Token}
 import io.toonformat.toon4s.error.DecodeError
 
 /**
@@ -90,7 +90,7 @@ object Streaming {
       // A field on a hyphen line is one level deeper than the hyphen
       val (content, depth) =
         if (line.content.startsWith(C.ListItemPrefix))
-          (line.content.substring(C.ListItemPrefix.length).trim, line.depth + 1)
+          (Token.trim(line.content.substring(C.ListItemPrefix.length)), line.depth + 1)
         else (line.content, line.depth)
       Parser
         .parseArrayHeaderLine(content, Delimiter.Comma, options.strictness == Strictness.Strict)

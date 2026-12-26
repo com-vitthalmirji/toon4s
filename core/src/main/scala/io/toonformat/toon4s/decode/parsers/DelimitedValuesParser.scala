@@ -2,6 +2,8 @@ package io.toonformat.toon4s
 package decode
 package parsers
 
+import scala.annotation.tailrec
+
 import io.toonformat.toon4s.{Delimiter, JsonValue}
 import io.toonformat.toon4s.error.DecodeError
 
@@ -34,8 +36,7 @@ object DelimitedValuesParser {
   /**
    * Parse a delimited string into a vector of value strings.
    *
-   * ==Stateful parsing with immutable result==
-   * Uses mutable state during parsing but returns immutable Vector.
+   * Spaces around a value are dropped, a tab or an NBSP is part of it.
    *
    * @param input
    *   The input string containing delimited values
@@ -68,67 +69,17 @@ object DelimitedValuesParser {
       delim: Delimiter,
       maxValues: Option[Int],
   ): Vector[String] = {
-    val out = scala.collection.mutable.ArrayBuffer.empty[String]
-    val builder = new StringBuilder
-    var i = 0
-    var inQuotes = false
-    // Track if we're still in leading whitespace to skip it during building
-    var leadingWs = true
-
-    def add(value: String): Unit = {
-      maxValues.filter(out.length >= _).foreach { limit =>
+    @tailrec
+    def loop(from: Int, values: Vector[String]): Vector[String] = {
+      maxValues.filter(values.length >= _).foreach { limit =>
         throw DecodeError.Range(s"Exceeded maximum array length of $limit")
       }
-      out += value
+      val end = StringLiteralParser.findUnquotedChar(input, delim.char, from)
+      if (end < 0) values :+ Token.trim(input.substring(from))
+      else loop(end + 1, values :+ Token.trim(input.substring(from, end)))
     }
 
-    while (i < input.length) {
-      val ch = input.charAt(i)
-
-      // Handle escape sequences inside quotes
-      if (ch == '\\' && i + 1 < input.length && inQuotes) {
-        builder.append(ch).append(input.charAt(i + 1))
-        leadingWs = false
-        i += 2
-      }
-      // Toggle quote state
-      else if (ch == '"') {
-        inQuotes = !inQuotes
-        builder.append(ch)
-        leadingWs = false
-        i += 1
-      }
-      // Delimiter outside quotes - split here
-      else if (ch == delim.char && !inQuotes) {
-        // Trim trailing whitespace by shrinking builder
-        while (builder.nonEmpty && Character.isWhitespace(builder.last)) {
-          builder.setLength(builder.length - 1)
-        }
-        add(builder.result())
-        builder.clear()
-        leadingWs = true
-        i += 1
-      }
-      // Regular character - append (skip leading whitespace unless quoted)
-      else {
-        if (!leadingWs || !Character.isWhitespace(ch)) {
-          builder.append(ch)
-          leadingWs = false
-        }
-        i += 1
-      }
-    }
-
-    // Add final value if present (trim trailing whitespace)
-    // input.nonEmpty handles the single empty-string input case: "" -> Vector("")
-    if (builder.nonEmpty || out.nonEmpty || input.nonEmpty) {
-      while (builder.nonEmpty && Character.isWhitespace(builder.last)) {
-        builder.setLength(builder.length - 1)
-      }
-      add(builder.result())
-    }
-
-    out.toVector
+    if (input.isEmpty) Vector.empty else loop(0, Vector.empty)
   }
 
   /**
