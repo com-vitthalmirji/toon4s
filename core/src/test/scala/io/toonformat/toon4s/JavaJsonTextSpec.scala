@@ -6,6 +6,8 @@ import munit.FunSuite
 /** JSON text to TOON and back, called from Java through JavaQuickstart where a value is expected. */
 class JavaJsonTextSpec extends FunSuite {
 
+  import JToon4sSpec.toEither
+
   private val json = """{"users":[{"id":1,"name":"Ada"},{"id":2,"name":"Bob"}],"next":null}"""
 
   private val toon = "users[2]{id,name}:\n  1,Ada\n  2,Bob\nnext: null"
@@ -45,29 +47,30 @@ class JavaJsonTextSpec extends FunSuite {
   test("malformed JSON is an EncodeError") {
     List("", "{\"a\":", "{\"a\":1} x", "nope").foreach {
       text =>
-        val result = JToon4s.encodeJson(text)
-        assert(!result.isSuccess, text)
-        result.getError match {
-        case EncodeError.Normalization(message) =>
+        toEither(JToon4s.encodeJson(text)) match {
+        case Left(EncodeError.Normalization(message)) =>
           assert(message.startsWith("Invalid JSON input: "), message)
           val fromJava = intercept[IllegalArgumentException](JavaQuickstart.fromJson(text))
           assertEquals(fromJava.getMessage, message)
-        case other => fail(s"expected an EncodeError.Normalization, got $other")
+        case other => fail(s"expected an EncodeError.Normalization for $text, got $other")
         }
     }
   }
 
   test("malformed TOON is the DecodeError that decode returns") {
     val malformed = "key: value\n\tnested: wrong"
-    val result = JToon4s.decodeToJson(malformed)
-    assert(!result.isSuccess)
-    assertEquals[DecodeError, DecodeError](result.getError, JToon4s.decode(malformed).getError)
+    val error = toEither(JToon4s.decodeToJson(malformed)).left.toOption
+    assert(error.isDefined)
+    assertEquals[Option[DecodeError], Option[DecodeError]](
+      error,
+      toEither(JToon4s.decode(malformed)).left.toOption,
+    )
     val fromJava = intercept[IllegalArgumentException](JavaQuickstart.toJson(malformed))
-    assertEquals(fromJava.getMessage, result.getError.getMessage)
+    assertEquals(Option(fromJava.getMessage), error.map(_.getMessage))
   }
 
   test("encode still writes a String that holds JSON as one TOON string") {
-    assertEquals(JToon4s.encode("{\"a\":1}").getValue, "\"{\\\"a\\\":1}\"")
+    assertEquals(toEither(JToon4s.encode("{\"a\":1}")), Right("\"{\\\"a\\\":1}\""))
   }
 
 }

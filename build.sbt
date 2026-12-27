@@ -88,6 +88,8 @@ lazy val core = (project in file("core"))
   .settings(
     name := "toon4s-core",
     libraryDependencies ++= Seq(
+      // Only its @Nullable, for the compiler of the caller; not needed at runtime
+      "org.jetbrains"   % "annotations"      % "26.0.2" % Provided,
       "org.scalameta"  %% "munit"            % "1.2.1"  % Test,
       "org.scalacheck" %% "scalacheck"       % "1.19.0" % Test,
       "org.scalameta"  %% "munit-scalacheck" % "1.2.0"  % Test,
@@ -112,9 +114,11 @@ lazy val core = (project in file("core"))
           version.value,
         )
     },
-    // MiMa configuration for binary compatibility checking, against the latest release
+    // Binary compatibility against the last released version. Bump this with each release: it
+    // said 0.9.1 while 0.12.0 was out, so three breaks against the shipped artifact passed the
+    // gate. Releasing on a minor rather than on every merge is what makes this maintainable.
     mimaPreviousArtifacts := Set(
-      organization.value %% moduleName.value % "0.9.1"
+      organization.value %% moduleName.value % "0.11.9"
     ),
     mimaBinaryIssueFilters := Seq(
       // A private class of the decoder
@@ -229,9 +233,11 @@ lazy val sparkIntegration = (project in file("spark-integration"))
       "-doc-version",
       version.value,
     ),
-    // MiMa configuration for binary compatibility checking, against the latest release
+    // Binary compatibility against the last released version. Bump this with each release: it
+    // said 0.9.1 while 0.12.0 was out, so three breaks against the shipped artifact passed the
+    // gate. Releasing on a minor rather than on every merge is what makes this maintainable.
     mimaPreviousArtifacts := Set(
-      organization.value %% moduleName.value % "0.9.1"
+      organization.value %% moduleName.value % "0.11.9"
     ),
     // Exclude known binary incompatible changes (add as needed)
     mimaBinaryIssueFilters := Seq(

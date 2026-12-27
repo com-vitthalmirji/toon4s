@@ -111,6 +111,16 @@ object EncodeOptions {
   ): EncodeOptions =
     new EncodeOptions(indent, delimiter, keyFolding, flattenDepth)
 
+  // The shape 0.11.x published, so code compiled against it still links
+  def apply(
+      indent: Int,
+      delimiter: Delimiter,
+      keyFolding: KeyFolding,
+      flattenDepth: Int,
+      replacer: Option[EncodeReplacer],
+  ): EncodeOptions =
+    new EncodeOptions(indent, delimiter, keyFolding, flattenDepth, replacer)
+
 }
 
 sealed trait KeyFolding

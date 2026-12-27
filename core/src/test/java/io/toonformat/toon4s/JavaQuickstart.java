@@ -3,9 +3,8 @@ package io.toonformat.toon4s;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
-import io.toonformat.toon4s.error.DecodeError;
-import io.toonformat.toon4s.error.EncodeError;
 import io.toonformat.toon4s.error.ToonError;
 
 /**
@@ -27,20 +26,14 @@ public final class JavaQuickstart {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("users", List.of(ada, bob));
 
-        ToonResult<EncodeError, String> result = JToon4s.encode(payload);
-        if (!result.isSuccess()) {
-            throw new IllegalStateException(result.getError().getMessage());
-        }
-        return result.getValue();
+        return JToon4s.encode(payload).fold(
+            toon -> toon,
+            error -> { throw new IllegalStateException(error.getMessage()); });
     }
 
     /** Decodes TOON into the JsonValue tree; a failure carries a DecodeError. */
     public static JsonValue decode(String toon) {
-        ToonResult<DecodeError, JsonValue> result = JToon4s.decode(toon);
-        if (!result.isSuccess()) {
-            throw new IllegalArgumentException(result.getError().getMessage());
-        }
-        return result.getValue();
+        return valueOf(JToon4s.decode(toon));
     }
 
     /** Converts JSON text, such as a request body, to TOON. */
@@ -61,16 +54,16 @@ public final class JavaQuickstart {
         return valueOf(JToon4s.decodeToJson(toon, options));
     }
 
-    private static String valueOf(ToonResult<? extends ToonError, String> result) {
-        if (!result.isSuccess()) {
-            throw new IllegalArgumentException(result.getError().getMessage());
-        }
-        return result.getValue();
+    private static <T> T valueOf(ToonResult<? extends ToonError, T> result) {
+        return result.fold(
+            value -> value,
+            error -> { throw new IllegalArgumentException(error.getMessage()); });
     }
 
-    /** The error message for malformed input, without throwing. */
-    public static String decodeError(String toon) {
-        ToonResult<DecodeError, JsonValue> result = JToon4s.decode(toon);
-        return result.isSuccess() ? null : result.getError().getMessage();
+    /** The error message if the input is malformed, without throwing. */
+    public static Optional<String> decodeError(String toon) {
+        return JToon4s.decode(toon).fold(
+            value -> Optional.empty(),
+            error -> Optional.of(error.getMessage()));
     }
 }
