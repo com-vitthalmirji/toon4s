@@ -6,6 +6,8 @@ private[toon4s] object Constants {
 
   val ListItemPrefix = "- "
 
+  val CommentMarker = "#"
+
   val Comma = ','
 
   val Colon = ':'
@@ -13,8 +15,6 @@ private[toon4s] object Constants {
   val Space = ' '
 
   val Pipe = '|'
-
-  val Hash = '#'
 
   val OpenBracket = '['
 
@@ -33,6 +33,9 @@ private[toon4s] object Constants {
   val CarriageReturn = '\r'
 
   val Tab = '\t'
+
+  /** U+FEFF is this mark at the start of a document, and content everywhere else. */
+  val ByteOrderMark = "\ufeff"
 
   val NullLiteral = "null"
 

@@ -45,9 +45,11 @@ private[toon4s] object EncodePreprocessor {
 
   final private case class PendingRaw(path: List[PathSegment], value: String)
 
+  /** Replacements can make a value deeper, without an end if each one is replaced again. */
   def prepare(
       value: JsonValue,
       replacer: EncodeReplacer,
+      maxDepth: Option[Int],
   ): EncodeResult[Prepared] = {
     val pending = Vector.newBuilder[PendingRaw]
     var failure: Option[EncodeError] = None
@@ -57,6 +59,7 @@ private[toon4s] object EncodePreprocessor {
         key: String,
         path: List[PathSegment],
         outputPath: List[PathSegment],
+        depth: Int,
     ): Option[JsonValue] = {
       if (failure.nonEmpty) return None
       val selected = replacer(key, original, path) match {
@@ -80,18 +83,22 @@ private[toon4s] object EncodePreprocessor {
 
       selected match {
       case JObj(fields) =>
+        Nesting.check(depth, maxDepth)
         val result = VectorMap.newBuilder[String, JsonValue]
-        fields.foreach {
-          case (field, child) =>
-            transform(
-              child,
-              field,
-              path :+ PathSegment.Field(field),
-              outputPath :+ PathSegment.Field(field),
-            ).foreach(value => result.addOne(field, value))
+        val iter = fields.iterator
+        while (iter.hasNext) {
+          val (field, child) = iter.next()
+          transform(
+            child,
+            field,
+            path :+ PathSegment.Field(field),
+            outputPath :+ PathSegment.Field(field),
+            depth + 1,
+          ).foreach(value => result.addOne(field, value))
         }
         Some(JObj(result.result()))
       case JArray(values) =>
+        Nesting.check(depth, maxDepth)
         val result = Vector.newBuilder[JsonValue]
         var outputIndex = 0
         var inputIndex = 0
@@ -101,6 +108,7 @@ private[toon4s] object EncodePreprocessor {
             inputIndex.toString,
             path :+ PathSegment.Index(inputIndex),
             outputPath :+ PathSegment.Index(outputIndex),
+            depth + 1,
           ).foreach { child =>
             result += child
             outputIndex += 1
@@ -112,7 +120,7 @@ private[toon4s] object EncodePreprocessor {
       }
     }
 
-    val transformed = transform(value, "", Nil, Nil)
+    val transformed = transform(value, "", Nil, Nil, 0)
     failure match {
     case Some(error) => Left(error)
     case None        => transformed match {
