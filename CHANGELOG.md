@@ -1,10 +1,85 @@
 # Changelog
 
-## [Unreleased]
+## [0.12.0] - 2026-12-27
+
+
+### Bug fixes
+- keep the decode error when a count error has no header line ([`752418e`](https://github.com/com-vitthalmirji/toon4s/commit/752418eed99a09e9bff8336b237f48a82c00f6b1)) by @vim89
+
+
+
+### Features
+- add Toon.checkRows to find missing rows (#257) ([`440e2ff`](https://github.com/com-vitthalmirji/toon4s/commit/440e2ff3543f5095b95cdb3e1d2f79f1f7a8eef7)) by @Ayush21-AI
+
+
+## [0.11.12] - 2026-12-27
+
+
+### Continuous Integration
+- bump scala-cli-setup, the pinned version fails to install ([`18d490b`](https://github.com/com-vitthalmirji/toon4s/commit/18d490bfd37b656eb46c320f772b6f7f6af30fcc)) by @vim89
+
+
+## [0.11.11] - 2026-12-27
+
+
+### Bug fixes
+- limit the nesting depth in encode and in the JSON parser (#174) ([`59280b5`](https://github.com/com-vitthalmirji/toon4s/commit/59280b5f85389755f526fbf6b876b01fd13ffad6)) by @Ayush21-AI
+- keep the EncodeOptions constructor and copy that 0.11.1 published ([`7aaedf5`](https://github.com/com-vitthalmirji/toon4s/commit/7aaedf5f6bfe55d3f7879b7aeee9b6707faee0fe)) by @vim89
+
+
+## [0.11.10] - 2026-12-27
+
+
+### Bug fixes
+- skip comment lines and quote strings that start with # (#150) ([`c0535d4`](https://github.com/com-vitthalmirji/toon4s/commit/c0535d41f987cc5d32ef8232e78fc5bff430727f)) by @Ayush21-AI
+
+
+## [0.11.9] - 2026-12-27
+
+
+### Spark
+- make the document of a decode error optional ([`288d0c2`](https://github.com/com-vitthalmirji/toon4s/commit/288d0c262fbcc3040deff81a713ed5fa1f7d420b)) by @Ayush21-AI
+
+
+## [0.11.8] - 2026-12-27
+
+
+### Bug fixes
+- move only the files of committed task attempts (#205) ([`35b6a7a`](https://github.com/com-vitthalmirji/toon4s/commit/35b6a7a037ce97ac0a8f056e231b57fb454d8941)) by @Ayush21-AI
+- publish regular files only (#205) ([`6c6b86f`](https://github.com/com-vitthalmirji/toon4s/commit/6c6b86f15f308067d73bd31c6724a882f09be604)) by @Ayush21-AI
+- keep the files of earlier applications on append (#227) ([`107088e`](https://github.com/com-vitthalmirji/toon4s/commit/107088e0bee059eb870a7d1cff9e4f50e38d4c0c)) by @Ayush21-AI
+
+
+
+### Documentation
+- a failed rename can leave part of a write in the output (#161) ([`db4a3ff`](https://github.com/com-vitthalmirji/toon4s/commit/db4a3ffa556aa7ad45a04e4ecef5242405434314)) by @Ayush21-AI
+
+
+## [0.11.7] - 2026-12-27
+
+
+### Bug fixes
+- limit the depth of dotted keys and expand each value once (#198) ([`7324a46`](https://github.com/com-vitthalmirji/toon4s/commit/7324a466725e1689f10b95aad39ad8e48842524b)) by @Ayush21-AI
+
+
+## [0.11.6] - 2026-12-27
+
+
+### Chores
+- deprecate ImmutableDecoders (#216) ([`a37b3a7`](https://github.com/com-vitthalmirji/toon4s/commit/a37b3a709d274e93248596c819b4fae22378da8a)) by @Ayush21-AI
+
+
+## [0.11.5] - 2026-12-26
+
+
+### Bug fixes
+- apply the TOON 4.4 token and Unicode rules (#152) ([`9bee5f9`](https://github.com/com-vitthalmirji/toon4s/commit/9bee5f9a701400e1d3a0d59582c7cd6bfcc112c6)) by @Ayush21-AI
+
 
 
 ### Documentation
 - update CHANGELOG.md for main [skip ci] ([`54176a5`](https://github.com/com-vitthalmirji/toon4s/commit/54176a5f1312058a461b698355dd354e80396ba1)) by @github-actions[bot]
+- update CHANGELOG.md for main [skip ci] ([`df3fac9`](https://github.com/com-vitthalmirji/toon4s/commit/df3fac9fa31fde52da20c7a80aeb732c4d8d6911)) by @github-actions[bot]
 
 
 ## [0.11.4] - 2026-12-25
