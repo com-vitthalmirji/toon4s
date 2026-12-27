@@ -75,7 +75,10 @@ object ImmutableDecoders {
    * @return
    *   Decoded JsonValue
    */
-  def decodeScan(scan: ScanResult, options: DecodeOptions): JsonValue = {
+  def decodeScan(scan: ScanResult, options: DecodeOptions): JsonValue =
+    CountError.unwrap(readScan(scan, options))
+
+  private def readScan(scan: ScanResult, options: DecodeOptions): JsonValue = {
     if (scan.lines.isEmpty) JObj(VectorMap.empty)
     else {
       val cursor = ImmutableLineCursor.fromScanResult(scan)

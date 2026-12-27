@@ -143,6 +143,28 @@ object Toon {
     }
 
   /**
+   * Checks that a text has the rows that its headers declare, and decodes it.
+   *
+   * For a text that may have lost its end on the way, such as the answer of a model. The check is
+   * the one of strict mode, whatever `options` says.
+   *
+   * It can not see a cut inside the header line, or inside the last value of the last row: what is
+   * left there is a valid text. When rows are missing, the last row that is there may be cut too,
+   * so ask for that one again.
+   *
+   * @example
+   *   {{{
+   * Toon.checkRows("users[3]{id,name}:\n  1,Ada\n  2,B") match {
+   *   case RowCheck.Complete(json)                => json
+   *   case RowCheck.Mismatch(declared, actual, _) => // 3 and 2
+   *   case RowCheck.Invalid(error)                => // not valid for another reason
+   * }
+   *   }}}
+   */
+  def checkRows(input: String, options: DecodeOptions = DecodeOptions()): RowCheck =
+    Decoders.checkRows(input, options)
+
+  /**
    * Encodes a value to TOON format, throwing an exception on error.
    *
    * Convenience method that throws instead of returning Either. Use only when you're certain the

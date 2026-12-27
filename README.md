@@ -313,8 +313,27 @@ Why it helps:
 - Tabular headers reduce hallucinations (model sees explicit columns).
 - Reduced tokens = cheaper prompts; faster iteration = cheaper eval runs.
 
-For response validation, decode the model output using `Toon.decode` (if the LLM responds in TOON) or rehydrate JSON
-responses and compare lengths/keys.
+### Check that no row is missing
+
+A header says how many rows follow, so a text that lost its end can be found out. `Toon.checkRows` answers with numbers:
+
+```scala
+Toon.checkRows(answer) match {
+  case RowCheck.Complete(json)                     => use(json)
+  case RowCheck.Mismatch(declared, actual, header) => log(s"${header.snippet} $actual of $declared rows")
+  case RowCheck.Invalid(error)                     => log(error.getMessage)
+}
+```
+
+`Mismatch` also has `firstMissing`, the number of the first missing row. The last row that is there may be cut too, so
+ask for that one again as well. `Toon.decode` in strict mode finds the same texts, but gives only an error.
+
+What it finds: a table of 50 rows, cut at each of its 650 positions, is found in 625 cases. The other 25 cuts are inside
+the header line or inside the last value, where the rest is still valid TOON. It does not find a row whose values are wrong,
+or rows that are gone together with their header.
+
+To check the answer of a model, ask it to answer in TOON, with the header. JSON or prose has no count to check. The
+model writes that header itself, so if you know how many rows to expect, compare `declared` with your own number too.
 
 See
 also: [Delimiters & headers](./SCALA-TOON-SPECIFICATION.md#delimiters--length-markers), [Strict mode](./SCALA-TOON-SPECIFICATION.md#strict-mode-semantics)

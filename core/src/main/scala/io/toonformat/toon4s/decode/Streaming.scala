@@ -105,7 +105,7 @@ object Streaming {
   }
 
   private def attempt[A](body: => A): Either[DecodeError, A] =
-    Try(body).toEither.left.map {
+    Try(CountError.unwrap(body)).toEither.left.map {
       case err: DecodeError => err
       case other            =>
         DecodeError.Unexpected(s"Failed to parse streaming input: ${other.getMessage}")

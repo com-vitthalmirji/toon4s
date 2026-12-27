@@ -130,7 +130,7 @@ private[decode] object Validation {
    * Assert that actual count matches expected count.
    *
    * Behavior depends on strictness:
-   *   - Strict: Throws error on mismatch
+   *   - Strict: Throws a [[CountError]] on mismatch
    *   - Lenient: Accepts silently
    *
    * @param actual
@@ -148,14 +148,16 @@ private[decode] object Validation {
       itemType: String,
   )(implicit strictness: Strictness): Unit = {
     val policy = ValidationPolicy.fromStrictness(strictness)
-    policy.validateArrayCount(actual, expected, itemType)
+    try policy.validateArrayCount(actual, expected, itemType)
+    catch { case e: DecodeError => throw CountError(expected, actual, e) }
   }
 
   /**
    * Validate that an array may take one more item, before that item is read.
    *
-   * Strict mode stops at the declared length. The limit on the array length applies in both modes,
-   * and to the items that are there, since lenient mode reads them all.
+   * Strict mode stops at the declared length, with a [[CountError]] that counts the item it stopped
+   * at. The limit on the array length applies in both modes, and to the items that are there, since
+   * lenient mode reads them all.
    *
    * @param count
    *   Number of items read so far
@@ -173,7 +175,8 @@ private[decode] object Validation {
       options: DecodeOptions,
   ): Unit = {
     val policy = ValidationPolicy.fromStrictness(options.strictness)
-    policy.validateNoExtraItems(count >= declared, declared, itemType)
+    try policy.validateNoExtraItems(count >= declared, declared, itemType)
+    catch { case e: DecodeError => throw CountError(declared, count + 1, e) }
     policy.validateArrayLength(count + 1, options.maxArrayLength)
   }
 
