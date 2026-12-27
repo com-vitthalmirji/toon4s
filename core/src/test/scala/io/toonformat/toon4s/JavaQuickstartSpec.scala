@@ -1,5 +1,7 @@
 package io.toonformat.toon4s
 
+import java.util.Optional
+
 import scala.collection.immutable.VectorMap
 
 import io.toonformat.toon4s.JsonValue._
@@ -31,7 +33,8 @@ class JavaQuickstartSpec extends FunSuite {
 
   test("the Java example reports a decode error through ToonResult") {
     val message = JavaQuickstart.decodeError("key: value\n\tnested: wrong")
-    assert(message != null && message.contains("Tabs are not allowed"), String.valueOf(message))
+    assert(message.filter(_.contains("Tabs are not allowed")).isPresent, message.toString)
+    assertEquals(JavaQuickstart.decodeError(usersToon), Optional.empty[String])
   }
 
 }

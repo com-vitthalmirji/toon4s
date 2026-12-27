@@ -165,27 +165,29 @@ println(json)
 
 ```java
 import io.toonformat.toon4s.JToon4s;
-import io.toonformat.toon4s.ToonResult;
-import io.toonformat.toon4s.error.EncodeError;
 
 Map<String, Object> ada = new LinkedHashMap<>();   // LinkedHashMap keeps field order
 ada.put("id", 1);
 ada.put("name", "Ada");
 
-ToonResult<EncodeError, String> result = JToon4s.encode(Map.of("users", List.of(ada)));
-if (result.isSuccess()) System.out.println(result.getValue());
+String text = JToon4s.encode(Map.of("users", List.of(ada))).fold(
+    toon -> toon,
+    error -> { throw new IllegalStateException(error.getMessage()); });
 // users[1]{id,name}:
 //   1,Ada
 ```
 
-`JToon4s.decode(toon)` returns a `ToonResult<DecodeError, JsonValue>` the same way.
+`fold` takes a function for the value and one for the error, so neither case can be forgotten.
+`JToon4s.decode(toon)` returns a `ToonResult<DecodeError, JsonValue>` the same way. `getValue` and `getError` return
+`null` for the other case; they are deprecated and will be removed in 1.0.0.
 
-If you already have JSON text, convert it directly. Both methods also take the options as a second argument:
+If you already have JSON text, convert it directly. Both methods return a `ToonResult` too, and also take the options as a
+second argument:
 
 ```java
-JToon4s.encodeJson("{\"id\":1,\"name\":\"Ada\"}").getValue();   // id: 1
-                                                             // name: Ada
-JToon4s.decodeToJson("id: 1\nname: Ada").getValue();         // {"id":1,"name":"Ada"}
+JToon4s.encodeJson("{\"id\":1,\"name\":\"Ada\"}");   // id: 1
+                                                  // name: Ada
+JToon4s.decodeToJson("id: 1\nname: Ada");         // {"id":1,"name":"Ada"}
 ```
 
 A runnable version of these examples is compiled with the build:

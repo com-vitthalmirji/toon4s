@@ -1,16 +1,43 @@
 package io.toonformat.toon4s
 
-/** Java api which represents either a successful result of type T or an error of type Error. */
+import java.util.function.Function
+
+import scala.annotation.nowarn
+
+import org.jetbrains.annotations.Nullable
+
+/**
+ * Java api which represents either a successful result of type T or an error of type Error.
+ *
+ * [[fold]] is the way to read it: it needs a function for each of the two.
+ */
 trait ToonResult[Error, T] {
 
   /** Indicates whether the result is a success. */
   def isSuccess: Boolean
 
-  /** Gets the successful value. */
+  /** The value, or null if the result is an error. */
+  @Nullable
+  @deprecated("Returns null for an error. Use fold. Will be removed in 1.0.0.", "0.12.0")
   def getValue: T
 
-  /** Gets the error. */
+  /** The error, or null if the result is a success. */
+  @Nullable
+  @deprecated("Returns null for a success. Use fold. Will be removed in 1.0.0.", "0.12.0")
   def getError: Error
+
+  /**
+   * Applies `onSuccess` to the value, or `onFailure` to the error, and returns the result.
+   *
+   * {{{
+   * String text = JToon4s.encode(payload).fold(
+   *     toon -> toon,
+   *     error -> { throw new IllegalStateException(error.getMessage()); });
+   * }}}
+   */
+  @nowarn("cat=deprecation")
+  def fold[R](onSuccess: Function[_ >: T, _ <: R], onFailure: Function[_ >: Error, _ <: R]): R =
+    if (isSuccess) onSuccess.apply(getValue) else onFailure.apply(getError)
 
 }
 

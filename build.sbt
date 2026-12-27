@@ -88,6 +88,8 @@ lazy val core = (project in file("core"))
   .settings(
     name := "toon4s-core",
     libraryDependencies ++= Seq(
+      // Only its @Nullable, for the compiler of the caller; not needed at runtime
+      "org.jetbrains"   % "annotations"      % "26.0.2" % Provided,
       "org.scalameta"  %% "munit"            % "1.2.1"  % Test,
       "org.scalacheck" %% "scalacheck"       % "1.19.0" % Test,
       "org.scalameta"  %% "munit-scalacheck" % "1.2.0"  % Test,

@@ -82,9 +82,7 @@ class JavaValuesSpec extends FunSuite {
     val expected = "date: 2024-02-29\ntime: \"13:45:30\"\nnoon: \"12:00:00\""
     assertEquals(encode(values), Right(expected))
 
-    val fromJava = JToon4s.encode(values)
-    assert(fromJava.isSuccess, fromJava.toString)
-    assertEquals(fromJava.getValue, expected)
+    assertEquals(JToon4sSpec.toEither(JToon4s.encode(values)), Right(expected))
 
     val out = new StringWriter()
     assertEquals(Toon.encodeTo(values, out), Right(()))
