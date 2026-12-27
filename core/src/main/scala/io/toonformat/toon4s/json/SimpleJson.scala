@@ -13,8 +13,19 @@ final case class JsonParseException(message: String) extends RuntimeException(me
 
 object SimpleJson {
 
-  def parse(input: String): JsonValue = {
-    val (value, finalIndex) = Parser.parseValue(input, 0)
+  /** Parses JSON text that is nested at most as deep as [[EncodeOptions]] allows by default. */
+  def parse(input: String): JsonValue = parse(input, EncodeOptions().maxDepth)
+
+  /**
+   * Parses JSON text.
+   *
+   * @param maxDepth
+   *   Maximum nesting depth of objects and arrays, as in [[EncodeOptions]]. None = no limit.
+   * @throws JsonParseException
+   *   if the text is not valid JSON or is nested deeper
+   */
+  def parse(input: String, maxDepth: Option[Int]): JsonValue = {
+    val (value, finalIndex) = Parser.parseValue(input, 0, 0, maxDepth.getOrElse(Int.MaxValue))
     val nextIndex = Parser.skipWhitespace(input, finalIndex)
     if (nextIndex < input.length) {
       throw JsonParseException(s"Unexpected trailing content at position $nextIndex")
@@ -72,9 +83,13 @@ object SimpleJson {
   case JString(s) => s
   case JArray(vs) => vs.map(toScala)
   case JObj(obj)  =>
-    VectorMap.from(obj.iterator.map {
-      case (k, v) => k -> toScala(v)
-    })
+    val builder = VectorMap.newBuilder[String, Any]
+    val iter = obj.iterator
+    while (iter.hasNext) {
+      val (k, v) = iter.next()
+      builder.addOne(k -> toScala(v))
+    }
+    builder.result()
   }
 
   private def quote(value: String): String = {
@@ -118,17 +133,26 @@ object SimpleJson {
     private def isHexDigit(c: Char): Boolean =
       isDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
-    def parseValue(input: String, startIndex: Int): (JsonValue, Int) = {
+    def parseValue(
+        input: String,
+        startIndex: Int,
+        depth: Int,
+        maxDepth: Int,
+    ): (JsonValue, Int) = {
       val index = skipWhitespace(input, startIndex)
       if (index >= input.length) {
         throw JsonParseException(s"Unexpected end of input at position $index")
       }
       input.charAt(index) match {
+      case '{' | '[' if depth > maxDepth =>
+        throw JsonParseException(
+          s"Exceeded maximum nesting depth of $maxDepth at position $index"
+        )
       case '"' =>
         val (str, nextIndex) = parseString(input, index)
         (JString(str), nextIndex)
-      case '{' => parseObject(input, index)
-      case '[' => parseArray(input, index)
+      case '{' => parseObject(input, index, depth, maxDepth)
+      case '[' => parseArray(input, index, depth, maxDepth)
       case 't' =>
         val newIndex = consumeLiteral(input, index, "true")
         (JBool(true), newIndex)
@@ -192,65 +216,66 @@ object SimpleJson {
       (str, newIndex)
     }
 
-    private def parseObject(input: String, startIndex: Int): (JsonValue, Int) = {
+    private def parseObject(
+        input: String,
+        startIndex: Int,
+        depth: Int,
+        maxDepth: Int,
+    ): (JsonValue, Int) = {
       val afterBrace = expect(input, startIndex, '{')
       val index = skipWhitespace(input, afterBrace)
 
       if (index < input.length && input.charAt(index) == '}') {
         (JObj(VectorMap.empty), index + 1)
       } else {
-        @tailrec
-        def parseFields(
-            idx: Int,
-            acc: Vector[(String, JsonValue)],
-        ): (Vector[(String, JsonValue)], Int) = {
+        // A loop and not a method of its own, which would take one more frame for each level
+        val fields = VectorMap.newBuilder[String, JsonValue]
+        var idx = index
+        var open = true
+        while (open) {
           val afterWs = skipWhitespace(input, idx)
           val (key, afterKey) = parseString(input, afterWs)
           val afterKeyWs = skipWhitespace(input, afterKey)
           val afterColon = expect(input, afterKeyWs, ':')
-          val (value, afterValue) = parseValue(input, afterColon)
-          val newAcc = acc :+ (key -> value)
+          val (value, afterValue) = parseValue(input, afterColon, depth + 1, maxDepth)
+          fields.addOne(key -> value)
           val afterValueWs = skipWhitespace(input, afterValue)
 
-          if (afterValueWs < input.length && input.charAt(afterValueWs) == ',') {
-            parseFields(afterValueWs + 1, newAcc)
-          } else if (afterValueWs < input.length && input.charAt(afterValueWs) == '}') {
-            (newAcc, afterValueWs + 1)
-          } else {
+          if (afterValueWs < input.length && input.charAt(afterValueWs) == '}') open = false
+          else if (afterValueWs >= input.length || input.charAt(afterValueWs) != ',')
             throw JsonParseException(s"Expected ',' or '}' at position $afterValueWs")
-          }
+          idx = afterValueWs + 1
         }
-
-        val (fields, finalIndex) = parseFields(index, Vector.empty)
-        (JObj(VectorMap.from(fields)), finalIndex)
+        (JObj(fields.result()), idx)
       }
     }
 
-    // TODO: Check feasibility for tailrec
-    private def parseArray(input: String, startIndex: Int): (JsonValue, Int) = {
+    private def parseArray(
+        input: String,
+        startIndex: Int,
+        depth: Int,
+        maxDepth: Int,
+    ): (JsonValue, Int) = {
       val afterBracket = expect(input, startIndex, '[')
       val index = skipWhitespace(input, afterBracket)
 
       if (index < input.length && input.charAt(index) == ']') {
         (JArray(Vector.empty), index + 1)
       } else {
-        @tailrec
-        def parseElements(idx: Int, acc: Vector[JsonValue]): (Vector[JsonValue], Int) = {
-          val (value, afterValue) = parseValue(input, idx)
-          val newAcc = acc :+ value
+        val elements = Vector.newBuilder[JsonValue]
+        var idx = index
+        var open = true
+        while (open) {
+          val (value, afterValue) = parseValue(input, idx, depth + 1, maxDepth)
+          elements.addOne(value)
           val afterValueWs = skipWhitespace(input, afterValue)
 
-          if (afterValueWs < input.length && input.charAt(afterValueWs) == ',') {
-            parseElements(afterValueWs + 1, newAcc)
-          } else if (afterValueWs < input.length && input.charAt(afterValueWs) == ']') {
-            (newAcc, afterValueWs + 1)
-          } else {
+          if (afterValueWs < input.length && input.charAt(afterValueWs) == ']') open = false
+          else if (afterValueWs >= input.length || input.charAt(afterValueWs) != ',')
             throw JsonParseException(s"Expected ',' or ']' at position $afterValueWs")
-          }
+          idx = afterValueWs + 1
         }
-
-        val (elements, finalIndex) = parseElements(index, Vector.empty)
-        (JArray(elements), finalIndex)
+        (JArray(elements.result()), idx)
       }
     }
 
