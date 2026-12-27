@@ -3,7 +3,7 @@ package decode
 package parsers
 
 import io.toonformat.toon4s.{Constants => C}
-import io.toonformat.toon4s.error.DecodeError
+import io.toonformat.toon4s.error.{DecodeError, ErrorLocation}
 
 /**
  * Parser for object keys (quoted and unquoted).
@@ -53,8 +53,16 @@ object KeyParser {
    *   }}}
    */
   def parseKeyToken(content: String, start: Int): (String, Int) =
-    if (content.charAt(start) == '"') parseQuotedKey(content, start)
-    else parseUnquotedKey(content, start)
+    parseKeyToken(content, start, ErrorLocation.Start)
+
+  /** As above, for a content that starts at `at`. */
+  private[decode] def parseKeyToken(
+      content: String,
+      start: Int,
+      at: ErrorLocation,
+  ): (String, Int) =
+    if (content.charAt(start) == '"') parseQuotedKey(content, start, at)
+    else parseUnquotedKey(content, start, at)
 
   /**
    * Parse an unquoted key (stops at colon).
@@ -77,9 +85,17 @@ object KeyParser {
    * parseUnquotedKey("age:30", 0)       // ("age", 4)
    *   }}}
    */
-  def parseUnquotedKey(content: String, start: Int): (String, Int) = {
+  def parseUnquotedKey(content: String, start: Int): (String, Int) =
+    parseUnquotedKey(content, start, ErrorLocation.Start)
+
+  /** As above, for a content that starts at `at`. */
+  private[decode] def parseUnquotedKey(
+      content: String,
+      start: Int,
+      at: ErrorLocation,
+  ): (String, Int) = {
     val end = StringLiteralParser.findUnquotedChar(content, C.Colon, start)
-    if (end < 0) throw DecodeError.Syntax("Missing colon after key")
+    if (end < 0) reject("Missing colon after key", at + content.length)
     (Token.trim(content.substring(start, end)), end + 1)
   }
 
@@ -104,14 +120,26 @@ object KeyParser {
    * parseQuotedKey("\"key\\twith\\ttabs\": value", 0)  // ("key\twith\ttabs", ...)
    *   }}}
    */
-  def parseQuotedKey(content: String, start: Int): (String, Int) = {
+  def parseQuotedKey(content: String, start: Int): (String, Int) =
+    parseQuotedKey(content, start, ErrorLocation.Start)
+
+  /** As above, for a content that starts at `at`. */
+  private[decode] def parseQuotedKey(
+      content: String,
+      start: Int,
+      at: ErrorLocation,
+  ): (String, Int) = {
     val closing = StringLiteralParser.findClosingQuote(content, start)
-    if (closing < 0) throw DecodeError.Syntax("Unterminated quoted key")
+    if (closing < 0) reject("Unterminated quoted key", at + content.length)
     val colon = Token.skipSpaces(content, closing + 1)
     if (colon >= content.length || content.charAt(colon) != C.Colon)
-      throw DecodeError.Syntax("Missing colon after key")
-    val key = StringLiteralParser.unescapeString(content.substring(start + 1, closing))
+      reject("Missing colon after key", at + colon)
+    val from = start + 1
+    val key = StringLiteralParser.unescapeString(content.substring(from, closing), at + from)
     (key, colon + 1)
   }
+
+  private def reject(message: String, at: ErrorLocation): Nothing =
+    throw DecodeError.Syntax(message, Some(at))
 
 }

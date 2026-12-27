@@ -16,21 +16,19 @@ private[decode] object Token {
 
   def trim(text: String): String = {
     val start = skipSpaces(text, 0)
-    text.substring(start, contentEnd(text, start))
+    text.substring(start, contentEnd(text, start, text.length))
   }
 
-  def trimEnd(text: String): String = text.substring(0, contentEnd(text, 0))
+  def trimEnd(text: String): String = text.substring(0, contentEnd(text, 0, text.length))
 
   /** Index of the first character at or after `from` that is not a space. */
   @tailrec
   def skipSpaces(text: String, from: Int): Int =
     if (from < text.length && text.charAt(from) == C.Space) skipSpaces(text, from + 1) else from
 
-  private def contentEnd(text: String, start: Int): Int = {
-    @tailrec
-    def loop(end: Int): Int =
-      if (end > start && text.charAt(end - 1) == C.Space) loop(end - 1) else end
-    loop(text.length)
-  }
+  /** Index after the last character of `text` from `start` to `end` that is not a space. */
+  @tailrec
+  def contentEnd(text: String, start: Int, end: Int): Int =
+    if (end > start && text.charAt(end - 1) == C.Space) contentEnd(text, start, end - 1) else end
 
 }

@@ -2,7 +2,7 @@ package io.toonformat.toon4s
 package decode
 package validation
 
-import io.toonformat.toon4s.error.DecodeError
+import io.toonformat.toon4s.error.{DecodeError, ErrorLocation}
 
 /**
  * Validation policy for TOON decoding.
@@ -18,13 +18,16 @@ import io.toonformat.toon4s.error.DecodeError
  * ==Testability==
  * Policies can be tested in isolation without needing full parsing infrastructure.
  *
+ * Every check takes the place in the document that it is about, and an error carries it. It is None
+ * only for a check that is not about a place in the text.
+ *
  * @example
  *   {{{
  * val policy = StrictValidationPolicy
- * policy.validateArrayCount(actual = 3, expected = 5, "items") // throws
+ * policy.validateArrayCount(actual = 3, expected = 5, "items", Some(at)) // throws
  *
  * val lenient = LenientValidationPolicy
- * lenient.validateArrayCount(actual = 3, expected = 5, "items") // accepts
+ * lenient.validateArrayCount(actual = 3, expected = 5, "items", Some(at)) // accepts
  *   }}}
  */
 sealed trait ValidationPolicy {
@@ -41,7 +44,12 @@ sealed trait ValidationPolicy {
    * @throws io.toonformat.toon4s.error.DecodeError.Range
    *   if validation fails and policy is strict
    */
-  def validateArrayCount(actual: Int, expected: Int, itemType: String): Unit
+  def validateArrayCount(
+      actual: Int,
+      expected: Int,
+      itemType: String,
+      at: Option[ErrorLocation],
+  ): Unit
 
   /**
    * Validate that no extra items exist beyond expected count.
@@ -55,7 +63,12 @@ sealed trait ValidationPolicy {
    * @throws io.toonformat.toon4s.error.DecodeError.Range
    *   if validation fails and policy is strict
    */
-  def validateNoExtraItems(hasExtra: Boolean, expected: Int, itemType: String): Unit
+  def validateNoExtraItems(
+      hasExtra: Boolean,
+      expected: Int,
+      itemType: String,
+      at: Option[ErrorLocation],
+  ): Unit
 
   /**
    * Validate that no blank lines exist in a range.
@@ -67,7 +80,7 @@ sealed trait ValidationPolicy {
    * @throws io.toonformat.toon4s.error.DecodeError.Syntax
    *   if validation fails and policy is strict
    */
-  def validateNoBlankLines(hasBlankLines: Boolean, context: String): Unit
+  def validateNoBlankLines(hasBlankLines: Boolean, context: String, at: Option[ErrorLocation]): Unit
 
   /**
    * Validate nesting depth limit.
@@ -79,7 +92,7 @@ sealed trait ValidationPolicy {
    * @throws io.toonformat.toon4s.error.DecodeError.Range
    *   if validation fails
    */
-  def validateDepth(currentDepth: Int, maxDepth: Option[Int]): Unit
+  def validateDepth(currentDepth: Int, maxDepth: Option[Int], at: Option[ErrorLocation]): Unit
 
   /**
    * Validate array length limit.
@@ -91,7 +104,7 @@ sealed trait ValidationPolicy {
    * @throws io.toonformat.toon4s.error.DecodeError.Range
    *   if validation fails
    */
-  def validateArrayLength(length: Int, maxLength: Option[Int]): Unit
+  def validateArrayLength(length: Int, maxLength: Option[Int], at: Option[ErrorLocation]): Unit
 
   /**
    * Validate string length limit.
@@ -103,7 +116,33 @@ sealed trait ValidationPolicy {
    * @throws io.toonformat.toon4s.error.DecodeError.Syntax
    *   if validation fails
    */
-  def validateStringLength(length: Int, maxLength: Option[Int]): Unit
+  def validateStringLength(length: Int, maxLength: Option[Int], at: Option[ErrorLocation]): Unit
+
+  // The forms without a place, as they were published. Their errors have no location.
+
+  @deprecated("Use the form that takes the location. Will be removed in 1.0.0.", "0.14.0")
+  final def validateArrayCount(actual: Int, expected: Int, itemType: String): Unit =
+    validateArrayCount(actual, expected, itemType, None)
+
+  @deprecated("Use the form that takes the location. Will be removed in 1.0.0.", "0.14.0")
+  final def validateNoExtraItems(hasExtra: Boolean, expected: Int, itemType: String): Unit =
+    validateNoExtraItems(hasExtra, expected, itemType, None)
+
+  @deprecated("Use the form that takes the location. Will be removed in 1.0.0.", "0.14.0")
+  final def validateNoBlankLines(hasBlankLines: Boolean, context: String): Unit =
+    validateNoBlankLines(hasBlankLines, context, None)
+
+  @deprecated("Use the form that takes the location. Will be removed in 1.0.0.", "0.14.0")
+  final def validateDepth(currentDepth: Int, maxDepth: Option[Int]): Unit =
+    validateDepth(currentDepth, maxDepth, None)
+
+  @deprecated("Use the form that takes the location. Will be removed in 1.0.0.", "0.14.0")
+  final def validateArrayLength(length: Int, maxLength: Option[Int]): Unit =
+    validateArrayLength(length, maxLength, None)
+
+  @deprecated("Use the form that takes the location. Will be removed in 1.0.0.", "0.14.0")
+  final def validateStringLength(length: Int, maxLength: Option[Int]): Unit =
+    validateStringLength(length, maxLength, None)
 
 }
 
@@ -119,47 +158,61 @@ sealed trait ValidationPolicy {
  */
 case object StrictValidationPolicy extends ValidationPolicy {
 
-  def validateArrayCount(actual: Int, expected: Int, itemType: String): Unit = {
+  def validateArrayCount(
+      actual: Int,
+      expected: Int,
+      itemType: String,
+      at: Option[ErrorLocation],
+  ): Unit = {
     if (actual != expected) {
-      throw DecodeError.Range(s"Expected $expected $itemType, but got $actual")
+      throw DecodeError.Range(s"Expected $expected $itemType, but got $actual", at)
     }
   }
 
-  def validateNoExtraItems(hasExtra: Boolean, expected: Int, itemType: String): Unit = {
+  def validateNoExtraItems(
+      hasExtra: Boolean,
+      expected: Int,
+      itemType: String,
+      at: Option[ErrorLocation],
+  ): Unit = {
     if (hasExtra) {
-      throw DecodeError.Range(s"Expected $expected $itemType, but found more")
+      throw DecodeError.Range(s"Expected $expected $itemType, but found more", at)
     }
   }
 
-  def validateNoBlankLines(hasBlankLines: Boolean, context: String): Unit = {
+  def validateNoBlankLines(
+      hasBlankLines: Boolean,
+      context: String,
+      at: Option[ErrorLocation],
+  ): Unit = {
     if (hasBlankLines) {
-      throw DecodeError.Syntax(s"Blank lines inside $context are not allowed")
+      throw DecodeError.Syntax(s"Blank lines inside $context are not allowed", at)
     }
   }
 
-  def validateDepth(currentDepth: Int, maxDepth: Option[Int]): Unit = {
+  def validateDepth(currentDepth: Int, maxDepth: Option[Int], at: Option[ErrorLocation]): Unit = {
     maxDepth.foreach {
       limit =>
         if (currentDepth > limit) {
-          throw DecodeError.Range(s"Exceeded maximum nesting depth of $limit")
+          throw DecodeError.Range(s"Exceeded maximum nesting depth of $limit", at)
         }
     }
   }
 
-  def validateArrayLength(length: Int, maxLength: Option[Int]): Unit = {
+  def validateArrayLength(length: Int, maxLength: Option[Int], at: Option[ErrorLocation]): Unit = {
     maxLength.foreach {
       limit =>
         if (length > limit) {
-          throw DecodeError.Range(s"Exceeded maximum array length of $limit")
+          throw DecodeError.Range(s"Exceeded maximum array length of $limit", at)
         }
     }
   }
 
-  def validateStringLength(length: Int, maxLength: Option[Int]): Unit = {
+  def validateStringLength(length: Int, maxLength: Option[Int], at: Option[ErrorLocation]): Unit = {
     maxLength.foreach {
       limit =>
         if (length > limit) {
-          throw DecodeError.Syntax(s"Exceeded maximum string length of $limit")
+          throw DecodeError.Syntax(s"Exceeded maximum string length of $limit", at)
         }
     }
   }
@@ -178,45 +231,59 @@ case object StrictValidationPolicy extends ValidationPolicy {
  */
 case object LenientValidationPolicy extends ValidationPolicy {
 
-  def validateArrayCount(actual: Int, expected: Int, itemType: String): Unit = {
+  def validateArrayCount(
+      actual: Int,
+      expected: Int,
+      itemType: String,
+      at: Option[ErrorLocation],
+  ): Unit = {
     // Accept silently - allow count mismatches
     ()
   }
 
-  def validateNoExtraItems(hasExtra: Boolean, expected: Int, itemType: String): Unit = {
+  def validateNoExtraItems(
+      hasExtra: Boolean,
+      expected: Int,
+      itemType: String,
+      at: Option[ErrorLocation],
+  ): Unit = {
     // Accept silently - allow extra items
     ()
   }
 
-  def validateNoBlankLines(hasBlankLines: Boolean, context: String): Unit = {
+  def validateNoBlankLines(
+      hasBlankLines: Boolean,
+      context: String,
+      at: Option[ErrorLocation],
+  ): Unit = {
     // Accept silently - allow blank lines
     ()
   }
 
   // Security limits are always enforced, even in lenient mode
-  def validateDepth(currentDepth: Int, maxDepth: Option[Int]): Unit = {
+  def validateDepth(currentDepth: Int, maxDepth: Option[Int], at: Option[ErrorLocation]): Unit = {
     maxDepth.foreach {
       limit =>
         if (currentDepth > limit) {
-          throw DecodeError.Range(s"Exceeded maximum nesting depth of $limit")
+          throw DecodeError.Range(s"Exceeded maximum nesting depth of $limit", at)
         }
     }
   }
 
-  def validateArrayLength(length: Int, maxLength: Option[Int]): Unit = {
+  def validateArrayLength(length: Int, maxLength: Option[Int], at: Option[ErrorLocation]): Unit = {
     maxLength.foreach {
       limit =>
         if (length > limit) {
-          throw DecodeError.Range(s"Exceeded maximum array length of $limit")
+          throw DecodeError.Range(s"Exceeded maximum array length of $limit", at)
         }
     }
   }
 
-  def validateStringLength(length: Int, maxLength: Option[Int]): Unit = {
+  def validateStringLength(length: Int, maxLength: Option[Int], at: Option[ErrorLocation]): Unit = {
     maxLength.foreach {
       limit =>
         if (length > limit) {
-          throw DecodeError.Syntax(s"Exceeded maximum string length of $limit")
+          throw DecodeError.Syntax(s"Exceeded maximum string length of $limit", at)
         }
     }
   }
@@ -241,7 +308,7 @@ object ValidationPolicy {
    * @example
    *   {{{
    * val policy = ValidationPolicy.fromStrictness(Strictness.Strict)
-   * policy.validateArrayCount(3, 5, "items") // throws
+   * policy.validateArrayCount(3, 5, "items", Some(at)) // throws
    *   }}}
    */
   def fromStrictness(strictness: Strictness): ValidationPolicy = strictness match {

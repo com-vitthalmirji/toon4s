@@ -4,24 +4,16 @@ package context
 
 import io.toonformat.toon4s.{Delimiter, JsonValue}
 import io.toonformat.toon4s.decode.parsers._
+import io.toonformat.toon4s.error.ErrorLocation
 
 /**
  * Context-aware parsers that automatically track location information.
  *
  * ==Design: Decorator + Error context tracking==
  *
- * This object wraps the existing parsers with context-aware versions that automatically enrich
- * errors with location information. This provides backward compatibility while enabling better
- * error reporting.
- *
- * ==Plan==
- * Instead of modifying all existing parsers, we provide wrapper methods that:
- *   1. Accept a ParseContext parameter 2. Delegate to the existing parser 3. Catch and enrich any
- *      DecodeErrors with location
- *
- * ==Usage pattern==
- * New code should use these context-aware parsers for better error messages. Existing code can
- * continue using the direct parsers without location context.
+ * This object wraps the existing parsers. A wrapper takes a ParseContext, and passes its line and
+ * column on to the parser as the place where the text starts, so an error is at its place in the
+ * document.
  *
  * @example
  *   {{{
@@ -29,11 +21,11 @@ import io.toonformat.toon4s.decode.parsers._
  *
  * // Context-aware parsing - errors get automatic location
  * val (key, nextPos) = ContextAwareParsers.parseKeyToken("name: Alice", 0)(ctx)
- * // If error occurs: DecodeError.Syntax("...", Some(ErrorLocation(5, 12, "key: value")))
+ * // If the colon is missing: DecodeError.Syntax("...", Some(ErrorLocation(5, 5)))
  *
  * // Compare to context-free parsing:
  * val (key2, nextPos2) = KeyParser.parseKeyToken("name: Alice", 0)
- * // If error occurs: DecodeError.Syntax("...", None) - no location info
+ * // If the colon is missing: DecodeError.Syntax("...", Some(ErrorLocation(1, 5)))
  *   }}}
  */
 object ContextAwareParsers {
@@ -64,14 +56,11 @@ object ContextAwareParsers {
    * val ctx = ParseContext(5, 1, "name: Alice")
    * val (key, pos) = parseKeyToken("name: Alice", 0)(ctx)
    * // Result: ("name", 6)
-   * // If error: DecodeError.Syntax("Missing colon", Some(ErrorLocation(5, 1, "name: Alice")))
+   * // Without the colon: DecodeError.Syntax("Missing colon", Some(ErrorLocation(5, 11)))
    *   }}}
    */
   def parseKeyToken(content: String, start: Int)(implicit ctx: ParseContext): (String, Int) = {
-    val columnCtx = ctx.withColumn(start + 1)
-    columnCtx.withLocation {
-      KeyParser.parseKeyToken(content, start)
-    }
+    KeyParser.parseKeyToken(content, start, startOfLine)
   }
 
   /**
@@ -87,10 +76,7 @@ object ContextAwareParsers {
    *   Tuple of (key, position after colon)
    */
   def parseUnquotedKey(content: String, start: Int)(implicit ctx: ParseContext): (String, Int) = {
-    val columnCtx = ctx.withColumn(start + 1)
-    columnCtx.withLocation {
-      KeyParser.parseUnquotedKey(content, start)
-    }
+    KeyParser.parseUnquotedKey(content, start, startOfLine)
   }
 
   /**
@@ -106,10 +92,7 @@ object ContextAwareParsers {
    *   Tuple of (key, position after colon)
    */
   def parseQuotedKey(content: String, start: Int)(implicit ctx: ParseContext): (String, Int) = {
-    val columnCtx = ctx.withColumn(start + 1)
-    columnCtx.withLocation {
-      KeyParser.parseQuotedKey(content, start)
-    }
+    KeyParser.parseQuotedKey(content, start, startOfLine)
   }
 
   // ========================================================================
@@ -133,13 +116,11 @@ object ContextAwareParsers {
    * val ctx = ParseContext(10, 5, "text: \"hello\\nworld\"")
    * val result = parseStringLiteral("\"hello\\nworld\"")(ctx)
    * // Result: "hello\nworld"
-   * // If error: DecodeError.Syntax("Invalid escape", Some(ErrorLocation(10, 5, ...)))
+   * // If error: DecodeError.Syntax("Invalid escape", Some(ErrorLocation(10, 7)))
    *   }}}
    */
   def parseStringLiteral(token: String)(implicit ctx: ParseContext): String = {
-    ctx.withLocation {
-      StringLiteralParser.parseStringLiteral(token)
-    }
+    StringLiteralParser.parseStringLiteral(token, ctx.toErrorLocation)
   }
 
   /**
@@ -153,9 +134,7 @@ object ContextAwareParsers {
    *   The unescaped string
    */
   def unescapeString(s: String)(implicit ctx: ParseContext): String = {
-    ctx.withLocation {
-      StringLiteralParser.unescapeString(s)
-    }
+    StringLiteralParser.unescapeString(s, ctx.toErrorLocation)
   }
 
   // ========================================================================
@@ -180,9 +159,7 @@ object ContextAwareParsers {
    *   }}}
    */
   def parsePrimitiveToken(token: String)(implicit ctx: ParseContext): JsonValue = {
-    ctx.withLocation {
-      PrimitiveParser.parsePrimitiveToken(token)
-    }
+    PrimitiveParser.parsePrimitiveToken(token, ctx.toErrorLocation)
   }
 
   // ========================================================================
@@ -206,16 +183,16 @@ object ContextAwareParsers {
    * val ctx = ParseContext(15, 1, "users[2]{id,name}:")
    * val result = parseArrayHeaderLine("users[2]{id,name}:", Delimiter.Comma)(ctx)
    * // Some((ArrayHeaderInfo(...), None))
-   * // If error: DecodeError.InvalidHeader("...", Some(ErrorLocation(15, 1, ...)))
+   * // If error: DecodeError.InvalidHeader("...", Some(ErrorLocation(15, 5)))
    *   }}}
    */
   def parseArrayHeaderLine(
       content: String,
       defaultDelim: Delimiter,
   )(implicit ctx: ParseContext): Option[(ArrayHeaderInfo, Option[String])] = {
-    ctx.withLocation {
-      ArrayHeaderParser.parseArrayHeaderLine(content, defaultDelim)
-    }
+    ArrayHeaderParser
+      .parseHeaderLine(content, defaultDelim, isStrict = false, ctx.toErrorLocation)
+      .map { case (parsed, inline) => parsed.info -> inline.map(_.text) }
   }
 
   /**
@@ -234,9 +211,7 @@ object ContextAwareParsers {
       seg: String,
       defaultDelim: Delimiter,
   )(implicit ctx: ParseContext): (Int, Delimiter) = {
-    ctx.withLocation {
-      ArrayHeaderParser.parseBracketSegment(seg, defaultDelim)
-    }
+    ArrayHeaderParser.parseBracketSegment(seg, defaultDelim, ctx.toErrorLocation)
   }
 
   // ========================================================================
@@ -266,9 +241,7 @@ object ContextAwareParsers {
       input: String,
       delim: Delimiter,
   )(implicit ctx: ParseContext): Vector[String] = {
-    ctx.withLocation {
-      DelimitedValuesParser.parseDelimitedValues(input, delim)
-    }
+    DelimitedValuesParser.parseDelimitedValues(input, delim, None, ctx.toErrorLocation)
   }
 
   /**
@@ -284,9 +257,7 @@ object ContextAwareParsers {
   def mapRowValuesToPrimitives(
       values: Vector[String]
   )(implicit ctx: ParseContext): Vector[JsonValue] = {
-    ctx.withLocation {
-      DelimitedValuesParser.mapRowValuesToPrimitives(values)
-    }
+    values.map(DelimitedValuesParser.mapTokenToPrimitive(_, ctx.toErrorLocation))
   }
 
   // ========================================================================
@@ -320,10 +291,7 @@ object ContextAwareParsers {
       content: String,
       start: Int,
   )(implicit ctx: ParseContext): Either[error.DecodeError, (String, Int)] = {
-    val columnCtx = ctx.withColumn(start + 1)
-    columnCtx.catching {
-      KeyParser.parseKeyToken(content, start)
-    }
+    ctx.catching(parseKeyToken(content, start))
   }
 
   /**
@@ -339,9 +307,7 @@ object ContextAwareParsers {
   def parseStringLiteralEither(
       token: String
   )(implicit ctx: ParseContext): Either[error.DecodeError, String] = {
-    ctx.catching {
-      StringLiteralParser.parseStringLiteral(token)
-    }
+    ctx.catching(parseStringLiteral(token))
   }
 
   /**
@@ -357,9 +323,7 @@ object ContextAwareParsers {
   def parsePrimitiveTokenEither(
       token: String
   )(implicit ctx: ParseContext): Either[error.DecodeError, JsonValue] = {
-    ctx.catching {
-      PrimitiveParser.parsePrimitiveToken(token)
-    }
+    ctx.catching(parsePrimitiveToken(token))
   }
 
   /**
@@ -379,9 +343,10 @@ object ContextAwareParsers {
       defaultDelim: Delimiter,
   )(implicit
       ctx: ParseContext): Either[error.DecodeError, Option[(ArrayHeaderInfo, Option[String])]] = {
-    ctx.catching {
-      ArrayHeaderParser.parseArrayHeaderLine(content, defaultDelim)
-    }
+    ctx.catching(parseArrayHeaderLine(content, defaultDelim))
   }
+
+  private def startOfLine(implicit ctx: ParseContext): ErrorLocation =
+    ctx.withColumn(1).toErrorLocation
 
 }

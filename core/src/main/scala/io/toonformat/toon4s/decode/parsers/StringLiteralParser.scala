@@ -4,7 +4,7 @@ package parsers
 
 import scala.annotation.tailrec
 
-import io.toonformat.toon4s.error.DecodeError
+import io.toonformat.toon4s.error.{DecodeError, ErrorLocation}
 
 /**
  * Parser for quoted string literals with escape sequence handling.
@@ -54,9 +54,15 @@ object StringLiteralParser {
    * parseStringLiteral("\"un\\tterminated") // throws DecodeError.Syntax
    *   }}}
    */
-  def parseStringLiteral(token: String): String = {
+  def parseStringLiteral(token: String): String = parseStringLiteral(token, ErrorLocation.Start)
+
+  /** As above, for a token that starts at `at`. */
+  private[decode] def parseStringLiteral(token: String, at: ErrorLocation): String = {
     val trimmed = Token.trim(token)
     if (trimmed.isEmpty || trimmed.charAt(0) != '"') return trimmed
+
+    def reject(message: String, index: Int): Nothing =
+      throw DecodeError.Syntax(message, Some(at + Token.skipSpaces(token, 0) + index))
 
     // Single pass: find closing quote AND unescape
     val builder = new StringBuilder(trimmed.length)
@@ -74,24 +80,22 @@ object StringLiteralParser {
         case 't'  => builder.append('\t'); i += 2
         case 'u'  =>
           if (i + 5 >= trimmed.length)
-            throw DecodeError.Syntax(
-              s"Invalid \\u escape: fewer than 4 hex digits before end of string"
-            )
+            reject("Invalid \\u escape: fewer than 4 hex digits before end of string", i)
           val hex = trimmed.substring(i + 2, i + 6)
           if (
               !hex.forall(c =>
                 (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
               )
           )
-            throw DecodeError.Syntax("Invalid \\u escape: expected 4 hex digits")
+            reject("Invalid \\u escape: expected 4 hex digits", i)
           val cp = Integer.parseInt(hex, 16)
           if (cp >= 0xD800 && cp <= 0xDFFF)
-            throw DecodeError.Syntax("Invalid \\u escape: lone surrogate is not permitted")
+            reject("Invalid \\u escape: lone surrogate is not permitted", i)
           builder.append(cp.toChar); i += 6
-        case _ => throw DecodeError.Syntax("Invalid escape sequence")
+        case _ => reject("Invalid escape sequence", i)
         }
       case '\\' =>
-        throw DecodeError.Syntax("Unterminated escape sequence in string literal")
+        reject("Unterminated escape sequence in string literal", i)
       case '"' =>
         closed = true
         i += 1
@@ -102,7 +106,7 @@ object StringLiteralParser {
     }
 
     if (!closed || i != trimmed.length)
-      throw DecodeError.Syntax("Unterminated or trailing content after string literal")
+      reject("Unterminated or trailing content after string literal", i)
 
     builder.result()
   }
@@ -159,7 +163,13 @@ object StringLiteralParser {
    * unescapeString("invalid\\x")     // throws DecodeError.Syntax
    *   }}}
    */
-  def unescapeString(s: String): String = {
+  def unescapeString(s: String): String = unescapeString(s, ErrorLocation.Start)
+
+  /** As above, for a text that starts at `at`. */
+  private[decode] def unescapeString(s: String, at: ErrorLocation): String = {
+    def reject(message: String, index: Int): Nothing =
+      throw DecodeError.Syntax(message, Some(at + index))
+
     val builder = new StringBuilder
     var i = 0
     while (i < s.length) {
@@ -173,25 +183,23 @@ object StringLiteralParser {
         case 't'  => builder.append('\t'); i += 2
         case 'u'  =>
           if (i + 5 >= s.length)
-            throw DecodeError.Syntax(
-              "Invalid \\u escape: fewer than 4 hex digits before end of string"
-            )
+            reject("Invalid \\u escape: fewer than 4 hex digits before end of string", i)
           val hex = s.substring(i + 2, i + 6)
           if (
               !hex.forall(c =>
                 (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
               )
           )
-            throw DecodeError.Syntax("Invalid \\u escape: expected 4 hex digits")
+            reject("Invalid \\u escape: expected 4 hex digits", i)
           val cp = Integer.parseInt(hex, 16)
           if (cp >= 0xD800 && cp <= 0xDFFF)
-            throw DecodeError.Syntax("Invalid \\u escape: lone surrogate is not permitted")
+            reject("Invalid \\u escape: lone surrogate is not permitted", i)
           builder.append(cp.toChar); i += 6
         case _ =>
-          throw DecodeError.Syntax("Invalid escape sequence")
+          reject("Invalid escape sequence", i)
         }
       case '\\' =>
-        throw DecodeError.Syntax("Unterminated escape sequence in string literal")
+        reject("Unterminated escape sequence in string literal", i)
       case c =>
         builder.append(c)
         i += 1

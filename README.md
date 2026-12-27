@@ -322,7 +322,7 @@ A header says how many rows follow, so a text that lost its end can be found out
 ```scala
 Toon.checkRows(answer) match {
   case RowCheck.Complete(json)                     => use(json)
-  case RowCheck.Mismatch(declared, actual, header) => log(s"${header.snippet} $actual of $declared rows")
+  case RowCheck.Mismatch(declared, actual, header) => log(s"line ${header.line}: $actual of $declared rows")
   case RowCheck.Invalid(error)                     => log(error.getMessage)
 }
 ```

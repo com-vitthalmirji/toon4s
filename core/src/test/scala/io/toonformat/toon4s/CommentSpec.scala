@@ -90,8 +90,12 @@ class CommentSpec extends ScalaCheckSuite {
   }
 
   property("a broken document has the same error with and without comments, at the same text") {
-    def problem(input: String, options: DecodeOptions) =
-      decode(input, options).left.map(e => (e.message, e.location.map(l => (l.column, l.snippet))))
+    def problem(input: String, options: DecodeOptions) = {
+      val lines = input.split("\n", -1)
+      decode(input, options).left.map {
+        e => (e.message, e.location.map(l => (l.column, lines(l.line - 1))))
+      }
+    }
     forAll(document, comments, Gen.chooseNum(0, 1000), Gen.oneOf("  ", "\t", " ")) {
       (value, notes, at, shift) =>
         val lines = Toon.encodeUnsafe(value).split("\n", -1).toVector

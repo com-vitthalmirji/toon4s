@@ -5,7 +5,7 @@ package parsers
 import scala.annotation.tailrec
 
 import io.toonformat.toon4s.{Delimiter, JsonValue}
-import io.toonformat.toon4s.error.{DecodeError, MessageText}
+import io.toonformat.toon4s.error.{DecodeError, ErrorLocation, MessageText}
 
 /**
  * Parser for delimiter-separated values with quote awareness.
@@ -61,22 +61,48 @@ object DelimitedValuesParser {
    *   }}}
    */
   def parseDelimitedValues(input: String, delim: Delimiter): Vector[String] =
-    parseDelimitedValues(input, delim, None)
+    parseDelimitedValues(input, delim, None, ErrorLocation.Start)
 
-  /** As above, but fails at the first value over the limit instead of keeping it. */
+  /**
+   * As above, for an input that starts at `at`. It fails at the first value over the limit instead
+   * of keeping it.
+   */
   private[decode] def parseDelimitedValues(
       input: String,
       delim: Delimiter,
       maxValues: Option[Int],
-  ): Vector[String] = {
+      at: ErrorLocation,
+  ): Vector[String] =
+    split(input, delim, maxValues, at)(input.substring)
+
+  /** The same values as primitives. An error in one of them is at its place in the input. */
+  private[decode] def parsePrimitives(
+      input: String,
+      delim: Delimiter,
+      maxValues: Option[Int],
+      at: ErrorLocation,
+  ): Vector[JsonValue] =
+    split(input, delim, maxValues, at) {
+      (start, end) => mapTokenToPrimitive(input.substring(start, end), at + start)
+    }
+
+  /** Calls `read` with the start and the end of every value, without the spaces around it. */
+  private[decode] def split[A](
+      input: String,
+      delim: Delimiter,
+      maxValues: Option[Int],
+      at: ErrorLocation,
+  )(read: (Int, Int) => A): Vector[A] = {
     @tailrec
-    def loop(from: Int, values: Vector[String]): Vector[String] = {
+    def loop(from: Int, values: Vector[A]): Vector[A] = {
+      val start = Token.skipSpaces(input, from)
       maxValues.filter(values.length >= _).foreach { limit =>
-        throw DecodeError.Range(s"Exceeded maximum array length of $limit")
+        throw DecodeError.Range(s"Exceeded maximum array length of $limit", Some(at + start))
       }
-      val end = StringLiteralParser.findUnquotedChar(input, delim.char, from)
-      if (end < 0) values :+ Token.trim(input.substring(from))
-      else loop(end + 1, values :+ Token.trim(input.substring(from, end)))
+      val next = StringLiteralParser.findUnquotedChar(input, delim.char, from)
+      val end = Token.contentEnd(input, start, if (next < 0) input.length else next)
+      val withNext = values :+ read(start, end)
+      if (next < 0) withNext else loop(next + 1, withNext)
     }
 
     if (input.isEmpty) Vector.empty else loop(0, Vector.empty)
@@ -115,14 +141,19 @@ object DelimitedValuesParser {
 
   /** Parse a single tabular token to a primitive JsonValue, rejecting arrays and objects. */
   def mapTokenToPrimitive(token: String): JsonValue =
-    PrimitiveParser.parsePrimitiveToken(token) match {
+    mapTokenToPrimitive(token, ErrorLocation.Start)
+
+  /** As above, for a token that starts at `at`. */
+  private[decode] def mapTokenToPrimitive(token: String, at: ErrorLocation): JsonValue =
+    PrimitiveParser.parsePrimitiveToken(token, at) match {
     case s: JsonValue.JString => s
     case n: JsonValue.JNumber => n
     case b: JsonValue.JBool   => b
     case JsonValue.JNull      => JsonValue.JNull
     case other                =>
       throw DecodeError.Syntax(
-        s"Tabular rows must contain primitive values, but found: ${MessageText.kindOf(other)}"
+        s"Tabular rows must contain primitive values, but found: ${MessageText.kindOf(other)}",
+        Some(at),
       )
     }
 

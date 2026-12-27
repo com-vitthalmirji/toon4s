@@ -37,7 +37,7 @@ class JToon4sSpec extends FunSuite {
   private def getters[E, T](result: ToonResult[E, T]): (T, E) = (result.getValue, result.getError)
 
   test("the deprecated getters still return null for the other case") {
-    val error = DecodeError.Syntax("wrong")
+    val error = DecodeError.Syntax("wrong", None)
     assertEquals(getters(ToonResult.success[DecodeError, String]("text")), ("text", null))
     assertEquals(getters(ToonResult.failure[DecodeError, String](error)), (null, error))
   }

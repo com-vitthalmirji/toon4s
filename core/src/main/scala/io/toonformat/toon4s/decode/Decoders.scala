@@ -5,14 +5,13 @@ import scala.annotation.tailrec
 import scala.collection.immutable.VectorMap
 import scala.util.control.NonFatal
 
-import Parser._
 import Validation._
 import io.toonformat.toon4s.{Constants => C, JsonValue}
 import io.toonformat.toon4s.{DecodeOptions, Delimiter}
 import io.toonformat.toon4s.JsonValue._
-import io.toonformat.toon4s.decode.parsers.{DelimitedValuesParser, Token}
-import io.toonformat.toon4s.error.{DecodeError, MessageText}
-import io.toonformat.toon4s.internal.{ParsedTabularHeader, TabularLayout}
+import io.toonformat.toon4s.decode.parsers._
+import io.toonformat.toon4s.error.{DecodeError, ErrorLocation, MessageText}
+import io.toonformat.toon4s.internal.{InlineValues, ParsedTabularHeader, TabularLayout}
 
 /**
  * Decodes the lines of a document.
@@ -22,7 +21,7 @@ import io.toonformat.toon4s.internal.{ParsedTabularHeader, TabularLayout}
  */
 object Decoders {
 
-  private type Header = (ParsedTabularHeader, Option[String])
+  private type Header = (ParsedTabularHeader, Option[InlineValues])
 
   private type Field = (String, JsonValue)
 
@@ -79,32 +78,44 @@ object Decoders {
       options: DecodeOptions,
   ): JsonValue = {
     val content = first.content
-    parseHeader(content, options) match {
+    val at = first.at(0)
+    parseHeader(content, at, options) match {
     case Some(header) if header._1.info.key.isEmpty =>
       cursor.advance()
-      decodeArray(header, first, cursor, 0, options)
+      decodeArray(header, at, cursor, 0, options)
     case None if content == "[]" =>
       cursor.advance()
       JArray(Vector.empty)
     case None if cursor.length == 1 && isScalar(content) =>
       cursor.advance()
-      parsePrimitiveWithValidation(content, options)
+      parsePrimitiveWithValidation(content, at, options)
     case _ => decodeFields(Scope.at(0), cursor, options, VectorMap.empty)
     }
   }
 
-  private def parseHeader(content: String, options: DecodeOptions): Option[Header] =
-    parseTabularHeaderLine(content, Delimiter.Comma, options.strictness == Strictness.Strict)
+  private def parseHeader(
+      content: String,
+      at: ErrorLocation,
+      options: DecodeOptions,
+  ): Option[Header] = {
+    val isStrict = options.strictness == Strictness.Strict
+    ArrayHeaderParser.parseHeaderLine(content, Delimiter.Comma, isStrict, at)
+  }
 
   /** A line without a colon holds a single value. */
-  private def isScalar(content: String): Boolean = findUnquotedChar(content, C.Colon) < 0
+  private def isScalar(content: String): Boolean =
+    StringLiteralParser.findUnquotedChar(content, C.Colon) < 0
 
   /** Parse primitive token with string length validation. */
-  private def parsePrimitiveWithValidation(token: String, options: DecodeOptions): JsonValue = {
-    validateStringLength(token.length, options)
-    val result = parsePrimitiveToken(token)
+  private def parsePrimitiveWithValidation(
+      token: String,
+      at: ErrorLocation,
+      options: DecodeOptions,
+  ): JsonValue = {
+    validateStringLength(token.length, at, options)
+    val result = PrimitiveParser.parsePrimitiveToken(token, at)
     result match {
-    case JString(s) => validateStringLength(s.length, options)
+    case JString(s) => validateStringLength(s.length, at, options)
     case _          => ()
     }
     result
@@ -127,7 +138,7 @@ object Decoders {
       scope.nextLine(cursor) match {
       case Some(line) =>
         cursor.advance()
-        val (key, value) = decodeField(line, line.content, scope.depth, cursor, options)
+        val (key, value) = decodeField(line, 0, scope.depth, cursor, options)
         if (options.strictness == Strictness.Strict && fields.contains(key))
           Scope.reject(line, "Duplicate key at the same depth")
         loop(fields.updated(key, value))
@@ -140,31 +151,35 @@ object Decoders {
   /**
    * Decode one field, with the lines nested under it.
    *
-   * @param content
-   *   Text of the field, which on a hyphen line is what follows the hyphen
+   * @param start
+   *   Index of the field in the line, which on a hyphen line is after the hyphen
    * @param depth
    *   Depth of the field. A field on a hyphen line is one level deeper than the hyphen (spec §10)
    */
   private def decodeField(
       line: ParsedLine,
-      content: String,
+      start: Int,
       depth: Int,
       cursor: LineCursor,
       options: DecodeOptions,
   ): Field = {
-    val (key, value) = parseHeader(content, options) match {
+    val content = line.content.substring(start)
+    val at = line.at(start)
+    val (key, value) = parseHeader(content, at, options) match {
     case Some(header) =>
       val key =
         header._1.info.key.getOrElse(Scope.reject(line, "An array in an object needs a key"))
-      (key, decodeArray(header, line, cursor, depth, options))
+      (key, decodeArray(header, at, cursor, depth, options))
     case None =>
-      val (key, valueStart) = parseKeyToken(content, 0)
-      val token = Token.trim(content.substring(valueStart))
+      val (key, afterColon) = KeyParser.parseKeyToken(content, 0, at)
+      val valueStart = Token.skipSpaces(content, afterColon)
+      val token = content.substring(valueStart)
       if (token == "[]") (key, JArray(Vector.empty))
-      else if (token.nonEmpty) (key, parsePrimitiveWithValidation(token, options))
+      else if (token.nonEmpty)
+        (key, parsePrimitiveWithValidation(token, at + valueStart, options))
       else {
         val scope = Scope.open(cursor, depth + 1, options)
-        if (scope.nextLine(cursor).nonEmpty) validateDepth(scope.start, options)
+        scope.nextLine(cursor).foreach(next => validateDepth(scope.start, next.at(0), options))
         (key, decodeFields(scope, cursor, options, VectorMap.empty))
       }
     }
@@ -174,21 +189,21 @@ object Decoders {
   /**
    * Decode an array, whose header has just been read.
    *
-   * @param line
-   *   The line with the header
+   * @param at
+   *   Where the header starts
    * @param depth
    *   Depth of the header
    */
   private def decodeArray(
       header: Header,
-      line: ParsedLine,
+      at: ErrorLocation,
       cursor: LineCursor,
       depth: Int,
       options: DecodeOptions,
   ): JsonValue = {
     val (parsed, inlineValues) = header
     val info = parsed.info
-    validateDeclaredLength(info.length, options)
+    validateDeclaredLength(info.length, at, options)
     try
       inlineValues match {
       case Some(values)                     => decodeInlineArray(info, values, options)
@@ -200,7 +215,7 @@ object Decoders {
     catch {
       case e: CountError if e.header.isEmpty =>
         val extra = if (inlineValues.isEmpty && e.actual > e.declared) extraRows(cursor) else 0
-        throw e.copy(actual = e.actual + extra, header = Some(Scope.location(line)))
+        throw e.copy(actual = e.actual + extra, header = Some(at))
     }
   }
 
@@ -234,13 +249,15 @@ object Decoders {
 
   private def decodeInlineArray(
       header: ArrayHeaderInfo,
-      inlineValues: String,
+      inline: InlineValues,
       options: DecodeOptions,
   ): JsonValue = {
     val values = DelimitedValuesParser
-      .parseDelimitedValues(inlineValues, header.delimiter, options.maxArrayLength)
-    assertExpectedCount(values.length, header.length, "inline array items")(options.strictness)
-    JArray(mapRowValuesToPrimitives(values))
+      .parsePrimitives(inline.text, header.delimiter, options.maxArrayLength, inline.at)
+    assertExpectedCount(values.length, header.length, "inline array items", inline.at)(
+      options.strictness
+    )
+    JArray(values)
   }
 
   private def decodeList(
@@ -253,7 +270,7 @@ object Decoders {
     def loop(items: Vector[JsonValue]): Vector[JsonValue] =
       scope.nextLine(cursor) match {
       case Some(line) if isListItem(line.content) =>
-        validateNextItem(items.length, header.length, "list array items", options)
+        validateNextItem(items.length, header.length, "list array items", line.at(0), options)
         cursor.advance()
         val item =
           try decodeListItem(line, cursor, scope.depth, options)
@@ -265,7 +282,9 @@ object Decoders {
 
     val firstLine = cursor.peek
     val items = loop(Vector.empty)
-    assertExpectedCount(items.length, header.length, "list array items")(options.strictness)
+    assertExpectedCount(items.length, header.length, "list array items", cursor.location)(
+      options.strictness
+    )
     for {
       first <- firstLine if items.nonEmpty
       last <- cursor.current
@@ -287,19 +306,21 @@ object Decoders {
       depth: Int,
       options: DecodeOptions,
   ): JsonValue = {
-    validateDepth(depth, options)
-    val content = Token.trim(line.content.substring(C.ListItemMarker.length))
+    validateDepth(depth, line.at(0), options)
+    val start = Token.skipSpaces(line.content, C.ListItemMarker.length)
+    val content = line.content.substring(start)
+    val at = line.at(start)
     if (content.isEmpty) emptyObject
     else
-      parseHeader(content, options) match {
+      parseHeader(content, at, options) match {
       case Some(header) if header._1.info.key.isEmpty =>
         if (header._1.hasExplicitFields)
           Scope.reject(line, "A table in a list needs a key")
-        decodeArray(header, line, cursor, depth, options)
+        decodeArray(header, at, cursor, depth, options)
       case None if content == "[]"   => JArray(Vector.empty)
-      case None if isScalar(content) => parsePrimitiveWithValidation(content, options)
+      case None if isScalar(content) => parsePrimitiveWithValidation(content, at, options)
       case _                         =>
-        val first = decodeField(line, content, depth + 1, cursor, options)
+        val first = decodeField(line, start, depth + 1, cursor, options)
         decodeFields(Scope.at(depth + 1), cursor, options, VectorMap(first))
       }
   }
@@ -314,21 +335,21 @@ object Decoders {
       (name, quoted) => InternalKeyEncoding.encode(name, quoted, options.expandPaths)
 
     def nextRow(count: Int): Option[Vector[JsonValue]] =
-      try
-        TabularRows
-          .next(header.info, scope, count, cursor, options)
-          .map(_.map(mapTokenToPrimitive))
+      try TabularRows.next(header.info, scope, count, cursor, options)(readCells)
       catch endsTooEarly(header.info, count, cursor)
 
     @tailrec
     def loop(rows: Vector[JsonValue]): Vector[JsonValue] =
       nextRow(rows.length) match {
-      case Some(primitives) =>
-        loop(rows :+ TabularLayout.materializeRow(primitives, header.fields, encodeKey))
+      case Some(cells) =>
+        loop(rows :+ TabularLayout.materializeRow(cells, header.fields, encodeKey))
       case None => rows
       }
 
     loop(Vector.empty)
   }
+
+  private def readCells(row: String, delimiter: Delimiter, at: ErrorLocation): Vector[JsonValue] =
+    DelimitedValuesParser.parsePrimitives(row, delimiter, None, at)
 
 }

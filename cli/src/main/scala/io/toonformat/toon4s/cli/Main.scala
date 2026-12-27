@@ -150,7 +150,7 @@ object Main {
     )
     for {
       toonInput <- readUtf8(config.input)
-      // getMessage, not message: a decode error adds its line, column and snippet there
+      // getMessage, not message: a decode error adds its line and column there
       json <- Toon.decode(toonInput, options).left.map(_.getMessage)
       rendered = SimpleJson.stringify(json)
       _ <- emitWithStats(toonInput, rendered, config.output, config.stats, config.tokenizer)

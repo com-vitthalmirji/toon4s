@@ -7,9 +7,9 @@ import scala.collection.immutable.VectorMap
 import io.toonformat.toon4s.{DecodeOptions, Delimiter, JsonValue, Strictness}
 import io.toonformat.toon4s.JsonValue.{JArray, JNull, JObj, JString}
 import io.toonformat.toon4s.decode.cursor.ImmutableLineCursor
-import io.toonformat.toon4s.decode.parsers.Token
-import io.toonformat.toon4s.error.DecodeError
-import io.toonformat.toon4s.internal.{ParsedTabularHeader, TabularLayout}
+import io.toonformat.toon4s.decode.parsers._
+import io.toonformat.toon4s.error.{DecodeError, ErrorLocation}
+import io.toonformat.toon4s.internal.{InlineValues, ParsedTabularHeader, TabularLayout}
 
 /**
  * Immutable decoders using ImmutableLineCursor.
@@ -88,11 +88,17 @@ object ImmutableDecoders {
       // Check for root array
       cursor.peek match {
       case Some(first) if isArrayHeaderAfterHyphen(first.content) =>
-        Parser.parseTabularHeaderLine(first.content, Delimiter.Comma, isStrict) match {
+        ArrayHeaderParser.parseHeaderLine(
+          first.content,
+          Delimiter.Comma,
+          isStrict,
+          first.at(0),
+        ) match {
         case Some((header, inline)) =>
           val (result, _) =
             decodeArrayFromHeader(
               header,
+              first.at(0),
               inline,
               cursor.advance,
               0,
@@ -103,7 +109,7 @@ object ImmutableDecoders {
           result
         case None =>
           if (scan.lines.length == 1 && !isKeyValueLine(first))
-            parsePrimitiveWithValidation(first.content, options)
+            parsePrimitiveWithValidation(first.content, first.at(0), options)
           else {
             val (obj, _) = decodeObject(cursor, 0, options)
             obj
@@ -111,7 +117,7 @@ object ImmutableDecoders {
         }
       case Some(line) if scan.lines.length == 1 && !isKeyValueLine(line) =>
         if (line.content == "[]") JArray(Vector.empty)
-        else parsePrimitiveWithValidation(line.content, options)
+        else parsePrimitiveWithValidation(line.content, line.at(0), options)
       case _ =>
         val (obj, _) = decodeObject(cursor, 0, options)
         obj
@@ -131,11 +137,15 @@ object ImmutableDecoders {
    * @return
    *   JsonValue
    */
-  private def parsePrimitiveWithValidation(token: String, options: DecodeOptions): JsonValue = {
-    Validation.validateStringLength(token.length, options)
-    val result = Parser.parsePrimitiveToken(token)
+  private def parsePrimitiveWithValidation(
+      token: String,
+      at: ErrorLocation,
+      options: DecodeOptions,
+  ): JsonValue = {
+    Validation.validateStringLength(token.length, at, options)
+    val result = PrimitiveParser.parsePrimitiveToken(token, at)
     result match {
-    case JString(s) => Validation.validateStringLength(s.length, options)
+    case JString(s) => Validation.validateStringLength(s.length, at, options)
     case _          => ()
     }
     result
@@ -196,7 +206,7 @@ object ImmutableDecoders {
       baseDepth: Int,
       options: DecodeOptions,
   )(implicit strictness: Strictness): (JsonValue, ImmutableLineCursor) = {
-    Validation.validateDepth(baseDepth, options)
+    Validation.validateDepth(baseDepth, cursor.location, options)
 
     @tailrec
     def collectFields(
@@ -243,11 +253,12 @@ object ImmutableDecoders {
     lineOpt match {
     case Some(line) =>
       val isStrict = options.strictness == Strictness.Strict
-      Parser.parseTabularHeaderLine(line.content, Delimiter.Comma, isStrict) match {
+      ArrayHeaderParser.parseHeaderLine(line.content, Delimiter.Comma, isStrict, line.at(0)) match {
       case Some((header, inline)) if header.info.key.nonEmpty =>
         val (value, finalCursor) =
           decodeArrayFromHeader(
             header,
+            line.at(0),
             inline,
             nextCursor,
             baseDepth,
@@ -257,13 +268,14 @@ object ImmutableDecoders {
           )
         (KeyValueParse(header.info.key.get, value, baseDepth), finalCursor)
       case _ =>
-        val (key, restIdx) = Parser.parseKeyToken(line.content, 0)
-        val rest = Token.trim(line.content.substring(restIdx))
+        val (key, afterColon) = KeyParser.parseKeyToken(line.content, 0, line.at(0))
+        val restIdx = Token.skipSpaces(line.content, afterColon)
+        val rest = line.content.substring(restIdx)
 
         if (rest == "[]") (KeyValueParse(key, JArray(Vector.empty), baseDepth), nextCursor)
         else if (rest.nonEmpty) {
           // Inline value
-          val value = parsePrimitiveWithValidation(rest, options)
+          val value = parsePrimitiveWithValidation(rest, line.at(restIdx), options)
           (KeyValueParse(key, value, baseDepth), nextCursor)
         } else {
           // Value on next line(s)
@@ -272,7 +284,7 @@ object ImmutableDecoders {
         }
       }
 
-    case None => throw DecodeError.Unexpected("Unexpected end of input")
+    case None => throw DecodeError.Unexpected("Unexpected end of input", Some(cursor.location))
     }
   }
 
@@ -308,12 +320,13 @@ object ImmutableDecoders {
       val content = line.content
 
       // Check for array header
-      Parser.parseTabularHeaderLine(content, Delimiter.Comma, isStrict) match {
+      ArrayHeaderParser.parseHeaderLine(content, Delimiter.Comma, isStrict, line.at(0)) match {
       case Some((header, inline)) =>
         val rowOffset = if (listContext && header.hasExplicitFields) 2 else 1
         val allowFallback = listContext && rowOffset > 1
         decodeArrayFromHeader(
           header,
+          line.at(0),
           inline,
           cursor.advance,
           depth,
@@ -330,7 +343,7 @@ object ImmutableDecoders {
         // Object or primitive
         if (isKeyValueLine(line)) decodeObject(cursor, depth, options)
         else {
-          val value = parsePrimitiveWithValidation(content, options)
+          val value = parsePrimitiveWithValidation(content, line.at(0), options)
           (value, cursor.advance)
         }
       }
@@ -339,8 +352,8 @@ object ImmutableDecoders {
       // End of input
       (JNull, cursor)
 
-    case _ =>
-      throw DecodeError.Unexpected(s"Unexpected depth at line ${cursor.position}")
+    case Some(line) =>
+      throw DecodeError.Unexpected("Unexpected depth", Some(line.at(0)))
     }
   }
 
@@ -366,7 +379,8 @@ object ImmutableDecoders {
    */
   private def decodeArrayFromHeader(
       header: ParsedTabularHeader,
-      inline: Option[String],
+      at: ErrorLocation,
+      inline: Option[InlineValues],
       cursor: ImmutableLineCursor,
       baseDepth: Int,
       options: DecodeOptions,
@@ -374,14 +388,20 @@ object ImmutableDecoders {
       allowFallback: Boolean,
   )(implicit strictness: Strictness): (JsonValue, ImmutableLineCursor) = {
     val info = header.info
-    Validation.validateArrayLength(info.length, options)
+    Validation.validateArrayLength(info.length, at, options)
 
     inline match {
     case Some(values) =>
       // Inline array: arr[3]: 1,2,3
-      val tokens = Parser.parseDelimitedValues(values, info.delimiter)
-      Validation.assertExpectedCount(tokens.length, info.length, "array items")
-      val elements = tokens.map(parsePrimitiveWithValidation(_, options))
+      val elements = DelimitedValuesParser.split(values.text, info.delimiter, None, values.at) {
+        (start, end) =>
+          parsePrimitiveWithValidation(
+            values.text.substring(start, end),
+            values.at + start,
+            options,
+          )
+      }
+      Validation.assertExpectedCount(elements.length, info.length, "array items", values.at)
       (JArray(elements), cursor)
 
     case None if header.hasExplicitFields =>
@@ -444,7 +464,8 @@ object ImmutableDecoders {
     }
 
     val (items, finalCursor) = collectItems(cursor, Vector.empty, 0)
-    Validation.assertExpectedCount(items.length, expectedLength, "list array items")
+    Validation
+      .assertExpectedCount(items.length, expectedLength, "list array items", finalCursor.location)
     (JArray(items), finalCursor)
   }
 
@@ -525,18 +546,19 @@ object ImmutableDecoders {
           if line.depth == rowDepth &&
             !line.content.startsWith(Constants.ListItemPrefix) &&
             Validation.isDataRow(line.content, info.delimiter) =>
-        Validation.validateNextItem(count, info.length, "tabular rows", options)
-        val values = Parser.parseDelimitedValues(line.content, info.delimiter)
-        Validation.validateTabularRowWidth(values.length, expectedWidth)
-        val jsonVals = Parser.mapRowValuesToPrimitives(values)
-        val obj = TabularLayout.materializeRow(jsonVals, header.fields)
+        val at = line.at(0)
+        Validation.validateNextItem(count, info.length, "tabular rows", at, options)
+        val values = DelimitedValuesParser.parsePrimitives(line.content, info.delimiter, None, at)
+        Validation.validateTabularRowWidth(values.length, expectedWidth, at)
+        val obj = TabularLayout.materializeRow(values, header.fields)
         collectRows(current.advance, acc :+ obj, count + 1)
 
       case _ => (acc, current)
       }
 
     val (rows, finalCursor) = collectRows(cursor, Vector.empty, 0)
-    Validation.assertExpectedCount(rows.length, info.length, "tabular rows")
+    Validation
+      .assertExpectedCount(rows.length, info.length, "tabular rows", finalCursor.location)
     (JArray(rows), finalCursor)
   }
 

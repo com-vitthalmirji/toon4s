@@ -2,6 +2,8 @@ package io.toonformat.toon4s
 package decode
 package cursor
 
+import io.toonformat.toon4s.error.ErrorLocation
+
 /**
  * Immutable line cursor for functional parsing.
  *
@@ -72,6 +74,9 @@ final case class ImmutableLineCursor private (
    *   }}}
    */
   def peek: Option[ParsedLine] = lines.lift(idx)
+
+  /** The start of the next line, or the end of the last line if there is no next one. */
+  private[decode] def location: ErrorLocation = LineCursor.location(peek, lines)
 
   /**
    * Get current line and advance to next position.

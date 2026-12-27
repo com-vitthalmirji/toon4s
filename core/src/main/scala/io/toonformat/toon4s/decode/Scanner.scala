@@ -8,9 +8,25 @@ import io.toonformat.toon4s.decode.parsers.Token
 import io.toonformat.toon4s.error.{DecodeError, ErrorLocation}
 import io.toonformat.toon4s.internal.UnicodeText
 
-final case class ParsedLine(raw: String, depth: Int, indent: Int, content: String, lineNumber: Int)
+final case class ParsedLine(
+    raw: String,
+    depth: Int,
+    indent: Int,
+    content: String,
+    lineNumber: Int,
+) {
 
-final case class BlankLine(lineNumber: Int, indent: Int, depth: Int)
+  /** Where the character at `index` of the content is in the document. */
+  private[decode] def at(index: Int): ErrorLocation =
+    ErrorLocation(lineNumber, indent + index + 1)
+
+}
+
+final case class BlankLine(lineNumber: Int, indent: Int, depth: Int) {
+
+  private[decode] def location: ErrorLocation = ErrorLocation(lineNumber, 1)
+
+}
 
 final case class ScanResult(lines: Vector[ParsedLine], blanks: Vector[BlankLine])
 
@@ -35,6 +51,9 @@ final class LineCursor(
 
   def length: Int = lines.length
 
+  /** The start of the next line, or the end of the last line if there is no next one. */
+  private[decode] def location: ErrorLocation = LineCursor.location(peek, lines)
+
   def peekAtDepth(target: Int): Option[ParsedLine] = peek.filter(_.depth == target)
 
   def hasMoreAtDepth(target: Int): Boolean = peekAtDepth(target).isDefined
@@ -42,6 +61,16 @@ final class LineCursor(
   def getBlankLines: Vector[BlankLine] = blanks
 
   def advance(): Unit = idx += 1
+
+}
+
+private[decode] object LineCursor {
+
+  def location(next: Option[ParsedLine], lines: Vector[ParsedLine]): ErrorLocation =
+    next
+      .map(_.at(0))
+      .orElse(lines.lastOption.map(line => line.at(line.content.length)))
+      .getOrElse(ErrorLocation.Start)
 
 }
 
@@ -111,7 +140,7 @@ object Scanner {
     val blank = content.isEmpty
 
     def reject(message: String, column: Int) =
-      throw DecodeError.Syntax(message, Some(ErrorLocation(lineNumber, column, raw)))
+      throw DecodeError.Syntax(message, Some(ErrorLocation(lineNumber, column)))
     if (strict && tabs > 0)
       reject(
         "Tabs are not allowed in indentation in strict mode",

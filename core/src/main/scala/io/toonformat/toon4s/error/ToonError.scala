@@ -1,23 +1,27 @@
 package io.toonformat.toon4s.error
 
 /**
- * Location information for parse errors.
+ * Where a decode error is in the document. The caller has the document, so this is enough to find
+ * the place, and an error needs no text from it.
  *
  * @param line
  *   Line number (1-based)
  * @param column
- *   Column number (1-based)
- * @param snippet
- *   The problematic line or relevant context
- *
- * @example
- *   {{{
- * ErrorLocation(5, 12, "key value")  // Missing colon at line 5, column 12
- *   }}}
+ *   Column number (1-based). Where a line ends too early, it is one after the last character
  */
-final case class ErrorLocation(line: Int, column: Int, snippet: String) {
+final case class ErrorLocation(line: Int, column: Int) {
+
+  /** The location `chars` further on the same line. */
+  private[toon4s] def +(chars: Int): ErrorLocation = copy(column = column + chars)
 
   override def toString: String = s"$line:$column"
+
+}
+
+object ErrorLocation {
+
+  /** For a parser that is called with a text of its own: errors count from the start of it. */
+  private[toon4s] val Start = ErrorLocation(1, 1)
 
 }
 
@@ -93,8 +97,7 @@ object EncodeError {
  * Different error types help distinguish between syntax errors, out-of-range values, invalid
  * headers, and unexpected failures.
  *
- * All decode errors can optionally include location information (line, column, snippet) to help
- * pinpoint the source of the error in the input.
+ * An error in the text has the line and the column where it is, see [[DecodeError.location]].
  *
  * @see
  *   [[DecodeError.Syntax]] for syntax violations
@@ -109,7 +112,14 @@ object EncodeError {
  */
 sealed trait DecodeError extends ToonError {
 
+  /**
+   * Where the error is in the document. It is None only if there is no place in the text to name:
+   *   - path expansion and the typed decoders work on values, after the text has been parsed
+   *   - the failure is not in the text, for example a `Reader` that cannot read
+   */
   def location: Option[ErrorLocation]
+
+  override def getMessage: String = location.fold(message)(at => s"$at: $message")
 
 }
 
@@ -124,30 +134,19 @@ object DecodeError {
    * @param message
    *   Error description
    * @param location
-   *   Optional location information (line, column, snippet)
+   *   Line and column, see [[DecodeError.location]]
    *
    * @example
    *   {{{
-   * // Without location
-   * Toon.decode("text: \"unterminated") // Left(Syntax("Unterminated string", None))
-   *
-   * // With location
-   * // Error message: "5:12: Invalid escape sequence\n  text: \"\\x\""
-   * DecodeError.Syntax("Invalid escape sequence", Some(ErrorLocation(5, 12, "text: \"\\x\"")))
+   * // The message of the exception is "1:8: Invalid escape sequence"
+   * Toon.decode("text: \"\\x\"") // Left(Syntax("Invalid escape sequence", Some(1:8)))
    *   }}}
    */
   final case class Syntax(
       override val message: String,
-      override val location: Option[ErrorLocation] = None,
+      override val location: Option[ErrorLocation],
   ) extends RuntimeException(message)
-      with DecodeError {
-
-    override def getMessage: String = location match {
-    case Some(loc) => s"${loc.line}:${loc.column}: $message\n  ${loc.snippet}"
-    case None      => message
-    }
-
-  }
+      with DecodeError
 
   /**
    * Value out of allowed range.
@@ -157,27 +156,19 @@ object DecodeError {
    * @param message
    *   Error description
    * @param location
-   *   Optional location information (line, column, snippet)
+   *   Line and column, see [[DecodeError.location]]
    *
    * @example
    *   {{{
-   * Toon.decode("arr[5]: 1,2,3") // Left(Range("Expected 5 items, got 3", None))
-   * val opts = DecodeOptions(maxDepth = Some(3))
-   * Toon.decode(deeplyNested, opts) // Left(Range("Exceeded maximum nesting depth", Some(...)))
+   * // Left(Range("Expected 5 inline array items, but got 3", Some(1:9)))
+   * Toon.decode("arr[5]: 1,2,3")
    *   }}}
    */
   final case class Range(
       override val message: String,
-      override val location: Option[ErrorLocation] = None,
+      override val location: Option[ErrorLocation],
   ) extends RuntimeException(message)
-      with DecodeError {
-
-    override def getMessage: String = location match {
-    case Some(loc) => s"${loc.line}:${loc.column}: $message\n  ${loc.snippet}"
-    case None      => message
-    }
-
-  }
+      with DecodeError
 
   /**
    * Invalid array header format.
@@ -187,58 +178,39 @@ object DecodeError {
    * @param message
    *   Error description
    * @param location
-   *   Optional location information (line, column, snippet)
+   *   Line and column, see [[DecodeError.location]]
    *
    * @example
    *   {{{
-   * Toon.decode("arr[invalid]: 1,2,3") // Left(InvalidHeader("Invalid array length", None))
-   * Toon.decode("arr{}: 1,2") // Left(InvalidHeader("Invalid array header", None))
+   * Toon.decode("arr[x]: 1,2,3") // Left(InvalidHeader("Invalid array length", Some(1:5)))
    *   }}}
    */
   final case class InvalidHeader(
       override val message: String,
-      override val location: Option[ErrorLocation] = None,
+      override val location: Option[ErrorLocation],
   ) extends RuntimeException(message)
-      with DecodeError {
-
-    override def getMessage: String = location match {
-    case Some(loc) => s"${loc.line}:${loc.column}: $message\n  ${loc.snippet}"
-    case None      => message
-    }
-
-  }
+      with DecodeError
 
   /**
    * Structure mapping error.
    *
-   * Occurs when tabular data rows don't match schema or object fields are missing.
+   * Occurs when a decoded value does not fit the type it is read as.
    *
    * @param message
    *   Error description
    * @param location
-   *   Optional location information (line, column, snippet)
+   *   Line and column, see [[DecodeError.location]]
    *
    * @example
    *   {{{
-   * // Tabular array with wrong number of columns
-   * Toon.decode("""
-   *   users[2]{id,name}:
-   *     1,Alice,extra
-   * """) // Left(Mapping("Expected 2 fields, got 3", Some(...)))
+   * ToonTyped.decodeAs[Int]("one") // Left(Mapping("Expected int, found string", None))
    *   }}}
    */
   final case class Mapping(
       override val message: String,
       override val location: Option[ErrorLocation] = None,
   ) extends RuntimeException(message)
-      with DecodeError {
-
-    override def getMessage: String = location match {
-    case Some(loc) => s"${loc.line}:${loc.column}: $message\n  ${loc.snippet}"
-    case None      => message
-    }
-
-  }
+      with DecodeError
 
   /**
    * Unexpected error during decoding.
@@ -248,20 +220,13 @@ object DecodeError {
    * @param message
    *   Error description
    * @param location
-   *   Optional location information (line, column, snippet)
+   *   Line and column, see [[DecodeError.location]]
    */
   final case class Unexpected(
       override val message: String,
       override val location: Option[ErrorLocation] = None,
   ) extends RuntimeException(message)
-      with DecodeError {
-
-    override def getMessage: String = location match {
-    case Some(loc) => s"${loc.line}:${loc.column}: $message\n  ${loc.snippet}"
-    case None      => message
-    }
-
-  }
+      with DecodeError
 
 }
 

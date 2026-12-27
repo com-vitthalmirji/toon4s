@@ -27,7 +27,7 @@ class RowCheckSpec extends FunSuite {
   }
 
   test("a table with fewer rows gives both numbers, the first missing row and the header") {
-    val header = ErrorLocation(2, 1, "users[4]{id,name}:")
+    val header = ErrorLocation(2, 1)
     val expected = Mismatch(4, 2, header)
     assertEquals[RowCheck, RowCheck](
       Toon.checkRows("total: 4\nusers[4]{id,name}:\n  1,Ada\n  2,Bob\nnext: x"),
@@ -38,7 +38,7 @@ class RowCheckSpec extends FunSuite {
 
   test("a table with more rows gives the number of all rows") {
     assertEquals(mismatch("r[2]{a}:\n  1\n  2\n  3\n  4\n  5\nnext: x"), (2, 5, 1))
-    assertEquals(Mismatch(2, 5, ErrorLocation(1, 1, "")).firstMissing, None)
+    assertEquals(Mismatch(2, 5, ErrorLocation(1, 1)).firstMissing, None)
   }
 
   test("lists and inline arrays are checked too") {
@@ -50,6 +50,16 @@ class RowCheckSpec extends FunSuite {
     assertEquals(mismatch("tags[3]: a,b"), (3, 2, 1))
     assertEquals(mismatch("tags[1]: a,b\nx: 1\ny: 2"), (1, 2, 1))
     assertEquals(mismatch("[2]{a}:\n  1"), (2, 1, 1))
+  }
+
+  test("the header of an array on a hyphen line starts after the hyphen") {
+    List("o[1]:\n  - t[2]:\n      - a", "o[1]:\n  - t[2]{a}:\n      1", "o[1]:\n  - [2]: 1")
+      .foreach { text =>
+        assertEquals[RowCheck, RowCheck](
+          Toon.checkRows(text),
+          Mismatch(2, 1, ErrorLocation(2, 5)),
+        )
+      }
   }
 
   test("a wrong count inside an item is reported for the inner array") {
@@ -94,8 +104,10 @@ class RowCheckSpec extends FunSuite {
     ImmutableDecoders.decode(text, DecodeOptions())
 
   test("every decoder still reports a wrong count as a Range error") {
-    val fewer = DecodeError.Range("Expected 2 tabular rows, but got 1")
-    val more = DecodeError.Range("Expected 2 tabular rows, but found more")
+    val fewer =
+      DecodeError.Range("Expected 2 tabular rows, but got 1", Some(ErrorLocation(2, 4)))
+    val more =
+      DecodeError.Range("Expected 2 tabular rows, but found more", Some(ErrorLocation(4, 3)))
     List("r[2]{a}:\n  1" -> fewer, "r[2]{a}:\n  1\n  2\n  3" -> more).foreach {
       case (text, error) =>
         assertEquals[Any, Any](Toon.decode(text), Left(error))

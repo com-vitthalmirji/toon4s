@@ -111,9 +111,9 @@ class Toon44ConformanceSuite
 
   test("a pending decode error must keep its type") {
     val errors = List[(DecodeError, FailureKind)](
-      DecodeError.Syntax("x") -> FailureKind.SyntaxError,
-      DecodeError.Range("x") -> FailureKind.RangeError,
-      DecodeError.InvalidHeader("x") -> FailureKind.HeaderError,
+      DecodeError.Syntax("x", None) -> FailureKind.SyntaxError,
+      DecodeError.Range("x", None) -> FailureKind.RangeError,
+      DecodeError.InvalidHeader("x", None) -> FailureKind.HeaderError,
       DecodeError.Mapping("x") -> FailureKind.MappingError,
     )
     for {
