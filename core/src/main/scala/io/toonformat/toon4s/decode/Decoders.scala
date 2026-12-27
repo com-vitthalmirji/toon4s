@@ -47,8 +47,10 @@ object Decoders {
       val parsed = readScan(Scanner.toParsedLines(input, strict.indent, strict = true), strict)
       RowCheck.Complete(PathExpander.expand(parsed, strict))
     } catch {
-      case CountError(declared, actual, _, Some(header)) =>
-        RowCheck.Mismatch(declared, actual, header)
+      // An array stamps its header on the way out, so the location is there. Without one the
+      // decode error is still better than wrapping it as unexpected
+      case CountError(declared, actual, error, header) =>
+        header.fold[RowCheck](RowCheck.Invalid(error))(RowCheck.Mismatch(declared, actual, _))
       case e: DecodeError => RowCheck.Invalid(e)
       case NonFatal(e)    => RowCheck.Invalid(DecodeError.Unexpected(e.getMessage))
     }
