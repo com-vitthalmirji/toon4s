@@ -235,6 +235,7 @@ private[toon4s] object Primitives {
       value.charAt(0) != C.Space &&
       value.charAt(value.length - 1) != C.Space &&
       !value.startsWith(C.ListItemMarker) &&
+      !value.startsWith(C.CommentMarker) &&
       !isBooleanOrNull(value) &&
       !isNumericLike(value) &&
       hasNoSyntax(value, delim.char)

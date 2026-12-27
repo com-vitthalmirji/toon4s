@@ -6,6 +6,8 @@ private[toon4s] object Constants {
 
   val ListItemPrefix = "- "
 
+  val CommentMarker = "#"
+
   val Comma = ','
 
   val Colon = ':'
@@ -13,8 +15,6 @@ private[toon4s] object Constants {
   val Space = ' '
 
   val Pipe = '|'
-
-  val Hash = '#'
 
   val OpenBracket = '['
 

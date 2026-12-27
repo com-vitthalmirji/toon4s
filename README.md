@@ -436,6 +436,7 @@ Quoting vs. unquoted strings (encoder rules):
 | Contains `[ ] { }`                          | Yes           | Structural tokens.                                   |
 | Contains a control character (below U+0020) | Yes           | Written as `\n`, `\r`, `\t` or `\uXXXX`.             |
 | Starts with `-` at list depth               | Yes           | Could be parsed as list marker.                      |
+| Starts with `#`                             | Yes           | The line could be read as a comment.                 |
 | Boolean/Null literal: `true`/`false`/`null` | Yes           | Avoids primitive coercion.                           |
 | Looks numeric (e.g., `-12`, `+1`, `01`)     | Yes           | Avoids numeric coercion; leading zeros are reserved. |
 | Whole document, starts with U+FEFF          | Yes           | Would be read as a byte-order mark.                  |
@@ -596,6 +597,22 @@ These are conscious design decisions:
 **Philosophy**: We refuse shortcuts that compromise **type safety** (Any, asInstanceOf), **purity** (var, while, null),
 or **correctness** (exceptions in happy paths). If a feature can't be implemented purely, we defer it until we find the
 right abstraction.
+
+---
+
+## Stored text with strings that start with `#`
+
+A line that starts with `#`, after any number of spaces, is a comment now, and decoders skip it. Versions of toon4s
+without comment support wrote strings that start with `#` without quotes. Two kinds of stored text are affected:
+
+- A table row whose first cell starts with `#`. Strict mode reports a wrong number of rows, lenient mode skips the row.
+- A document that is nothing but such a string. It decodes to an empty object.
+
+`note: #x`, `- #x` and `tags[2]: #a,#b` are not affected, because these lines start with something else.
+
+To find the lines, run `grep -nE '^ *#' file.toon`. Decode those files with the version that wrote them, for example to
+JSON, and encode the result again with this one. Older versions can read the new text too, so you can rewrite your files
+before you update the readers.
 
 ---
 

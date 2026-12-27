@@ -78,13 +78,19 @@ object Scanner {
   private def scan(source: Iterator[String], indentSize: Int, strict: Boolean): ScanResult = {
     val (blanks, lines) = source.zipWithIndex
       .map {
-        case (raw, 0)     => toLine(raw.stripPrefix(C.ByteOrderMark), 1, indentSize, strict)
-        case (raw, index) => toLine(raw, index + 1, indentSize, strict)
+        case (raw, 0)     => (raw.stripPrefix(C.ByteOrderMark), 1)
+        case (raw, index) => (raw, index + 1)
       }
+      .filterNot { case (raw, _) => isComment(raw) }
+      .map { case (raw, lineNumber) => toLine(raw, lineNumber, indentSize, strict) }
       .toVector
       .partitionMap(identity)
     ScanResult(lines, blanks)
   }
+
+  /** Only spaces can come before the `#`. After a tab it is content (spec section 5.1). */
+  private def isComment(raw: String): Boolean =
+    raw.startsWith(C.CommentMarker, Token.skipSpaces(raw, 0))
 
   /**
    * Splits a line into its depth and its content.
