@@ -7,6 +7,8 @@
 #     next minor, so merging does not publish an artifact on its own.
 #   - A patch is on demand: run this workflow by hand and pick the kind. Use it for a fix that
 #     cannot wait for the next minor, a security fix above all.
+#   - A fortnightly schedule is the floor, so fixes do not wait on a feature that may not come: if
+#     anything has been merged and unreleased for two weeks, it goes out as a patch.
 #   - `git log $(git describe --tags --abbrev=0)..main` lists what is merged and not released.
 #   - Can be skipped with [skip ci] or [skip release] in commit message.
 #
@@ -40,6 +42,10 @@ name: Auto tag
 on:
   push:
     branches: [main]
+  # The floor: fixes should not wait on a feature that may not come. Once a fortnight, if there is
+  # anything merged and unreleased, this releases it as a patch.
+  schedule:
+    - cron: "0 8 * * 1"
   workflow_dispatch:
     inputs:
       bump:
@@ -77,14 +83,35 @@ jobs:
       # version was computed from v0.9.7, v0.10.0 was recreated, and the publish was rejected as
       # already existing. A missing GitHub Release is a reporting gap, not a reason to move a tag.
 
+      # Nothing to release is the common case on a schedule, and it must not tag.
+      - name: Is there anything unreleased
+        id: pending
+        if: github.event_name == 'schedule'
+        run: |
+          set -euo pipefail
+          last=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          if [ -z "$last" ]; then
+            echo "count=0" >> "$GITHUB_OUTPUT"
+          else
+            days=$(( ( $(date +%s) - $(git log -1 --format=%ct "$last") ) / 86400 ))
+            count=$(git rev-list --count "$last"..HEAD)
+            echo "last=$last days=$days commits=$count"
+            if [ "$count" -gt 0 ] && [ "$days" -ge 14 ]; then
+              echo "count=$count" >> "$GITHUB_OUTPUT"
+            else
+              echo "count=0" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
       - name: Bump version and push tag
+        if: github.event_name != 'schedule' || steps.pending.outputs.count != '0'
         id: tag_version
         uses: mathieudutour/github-tag-action@v6.2
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           # No kind of commit releases on its own except a feature or a break. A fix, a doc
           # change or a chore waits for the next minor, or for somebody to dispatch this workflow.
-          default_bump: ${{ github.event_name == 'workflow_dispatch' && inputs.bump || 'false' }}
+          default_bump: ${{ github.event_name == 'workflow_dispatch' && inputs.bump || github.event_name == 'schedule' && 'patch' || 'false' }}
           tag_prefix: v
           release_branches: main
           # Only these bump a version on a push. Everything else falls to default_bump, which is

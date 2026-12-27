@@ -40,6 +40,14 @@ on:
         required: true
         type: string
 
+# One group per tag, so two releases never contend. They used to share a group through the
+# nested CI call, and a run that was still pending when the next tag arrived was cancelled, which
+# is why several tags have no artifact on Maven Central: v0.11.0, v0.11.2, v0.11.5 through v0.11.8,
+# v0.11.10 through v0.11.12. A cancelled publish is silent, so nothing said so at the time.
+concurrency:
+  group: release-${{ github.event.client_payload.tag || inputs.tag || github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
   packages: write
