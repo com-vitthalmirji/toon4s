@@ -49,6 +49,15 @@ final case class EncodeOptions(
     maxDepth: Option[Int] = Some(1000),
 ) {
 
+  // The shape 0.11.1 published, so code compiled against it still links
+  def this(
+      indent: Int,
+      delimiter: Delimiter,
+      keyFolding: KeyFolding,
+      flattenDepth: Int,
+      replacer: Option[EncodeReplacer],
+  ) = this(indent, delimiter, keyFolding, flattenDepth, replacer, Some(1000))
+
   def this(indent: Int, delimiter: Delimiter, keyFolding: KeyFolding, flattenDepth: Int) =
     this(indent, delimiter, keyFolding, flattenDepth, None)
 
@@ -77,6 +86,16 @@ final case class EncodeOptions(
       delimiter: Delimiter,
       keyFolding: KeyFolding,
       flattenDepth: Int,
+  ): EncodeOptions =
+    new EncodeOptions(indent, delimiter, keyFolding, flattenDepth, replacer, maxDepth)
+
+  // The shape 0.11.1 published, so code compiled against it still links
+  def copy(
+      indent: Int,
+      delimiter: Delimiter,
+      keyFolding: KeyFolding,
+      flattenDepth: Int,
+      replacer: Option[EncodeReplacer],
   ): EncodeOptions =
     new EncodeOptions(indent, delimiter, keyFolding, flattenDepth, replacer, maxDepth)
 
