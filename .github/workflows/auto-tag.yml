@@ -1,9 +1,22 @@
 # Auto tag - Automated semantic versioning based on conventional commits
 # Uses mathieudutour/github-tag-action for proven, reliable tagging
 #
-# Triggers:
-#   - Push to main branch (NO paths-ignore to ensure ALL changes trigger releases)
-#   - Can be skipped with [skip ci] or [skip release] in commit message
+# When a release happens:
+#   - A push to main that adds a feature or a break tags a minor or a major.
+#   - Nothing else tags on a push. A fix, a doc change, a chore or a refactor rides along in the
+#     next minor, so merging does not publish an artifact on its own.
+#   - A patch is on demand: run this workflow by hand and pick the kind. Use it for a fix that
+#     cannot wait for the next minor, a security fix above all.
+#   - A fortnightly schedule is the floor, so fixes do not wait on a feature that may not come: if
+#     anything has been merged and unreleased for two weeks, it goes out as a patch.
+#   - `git log $(git describe --tags --abbrev=0)..main` lists what is merged and not released.
+#   - Can be skipped with [skip ci] or [skip release] in commit message.
+#
+# Why not a tag per merge: a published version is immutable and can never be withdrawn, so every
+# one of them is a compatibility surface forever. Eight versions went out on one day under the
+# previous settings, for work that was one coherent change set, and nobody can tell from the
+# version list which of them matter. Fewer, larger releases also make the binary compatibility
+# baseline in build.sbt something a person can keep current, which it was not.
 #
 # How it works:
 #   1. Analyzes commits since last tag using conventional commits
@@ -13,22 +26,34 @@
 #
 # Conventional commits:
 #   - feat: triggers MINOR version bump (0.1.0 -> 0.2.0)
-#   - fix: triggers PATCH version bump (0.1.0 -> 0.1.1)
 #   - feat!/fix! or BREAKING CHANGE: triggers MAJOR bump (0.1.0 -> 1.0.0)
-#   - chore/docs/test/refactor/ci/build: triggers PATCH bump
+#   - perf: triggers MINOR version bump
+#   - fix/chore/docs/test/refactor/ci/build: no tag on a push, released by the next minor
 #
 # Edge cases handled:
 #   - First tag starts at v0.1.0
 #   - No version bump if no relevant commits
 #   - Tag already exists: skips gracefully
 #   - Multiple commits: uses highest bump type
-#   - Workflow changes: WILL trigger release (no paths-ignore)
+#   - Workflow changes: no longer trigger a release on their own
 
 name: Auto tag
 
 on:
   push:
     branches: [main]
+  # The floor: fixes should not wait on a feature that may not come. Once a fortnight, if there is
+  # anything merged and unreleased, this releases it as a patch.
+  schedule:
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Release the work on main now, as this kind of version"
+        required: true
+        default: patch
+        type: choice
+        options: [patch, minor, major]
 
 concurrency:
   group: auto-tag-${{ github.ref }}
@@ -58,26 +83,52 @@ jobs:
       # version was computed from v0.9.7, v0.10.0 was recreated, and the publish was rejected as
       # already existing. A missing GitHub Release is a reporting gap, not a reason to move a tag.
 
+      # Nothing to release is the common case on a schedule, and it must not tag.
+      - name: Is there anything unreleased
+        id: pending
+        if: github.event_name == 'schedule'
+        run: |
+          set -euo pipefail
+          last=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          if [ -z "$last" ]; then
+            echo "count=0" >> "$GITHUB_OUTPUT"
+          else
+            days=$(( ( $(date +%s) - $(git log -1 --format=%ct "$last") ) / 86400 ))
+            count=$(git rev-list --count "$last"..HEAD)
+            echo "last=$last days=$days commits=$count"
+            if [ "$count" -gt 0 ] && [ "$days" -ge 14 ]; then
+              echo "count=$count" >> "$GITHUB_OUTPUT"
+            else
+              echo "count=0" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
       - name: Bump version and push tag
+        if: github.event_name != 'schedule' || steps.pending.outputs.count != '0'
         id: tag_version
         uses: mathieudutour/github-tag-action@v6.2
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          default_bump: patch
+          # No kind of commit releases on its own except a feature or a break. A fix, a doc
+          # change or a chore waits for the next minor, or for somebody to dispatch this workflow.
+          default_bump: ${{ github.event_name == 'workflow_dispatch' && inputs.bump || github.event_name == 'schedule' && 'patch' || 'false' }}
           tag_prefix: v
           release_branches: main
-          # Custom release rules for conventional commits
+          # A type listed here releases; that is what the rule means, so `fix:patch` is literally
+          # "a fix tags a patch". The action has no way to say "this type exists but does not
+          # release", so the only way to stop a type releasing is to leave it out and let it fall
+          # to default_bump, which is false on a push.
+          #
+          # Left out on purpose, all of them released a patch before: fix, docs, chore, refactor,
+          # test, build, ci, revert. They ride along in the next minor, or go out through a
+          # dispatch, or through the fortnightly floor above.
+          #
+          # revert is worth knowing about: undoing something broken is when you most want a
+          # version out, and it does not tag on its own. A revert means somebody is already
+          # watching, so dispatch it.
           custom_release_rules: |
             feat:minor:Features,
-            fix:patch:Bug Fixes,
-            docs:patch:Documentation,
-            chore:patch:Chores,
-            refactor:patch:Refactoring,
-            perf:patch:Performance,
-            test:patch:Tests,
-            build:patch:Build System,
-            ci:patch:CI/CD,
-            revert:patch:Reverts
+            perf:minor:Performance
 
       - name: Trigger release workflow
         if: steps.tag_version.outputs.new_tag != ''
