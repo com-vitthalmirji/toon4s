@@ -29,19 +29,34 @@ commit_preprocessors = [
     # Extract PR number from merge commit messages like "Merge pull request #123"
     { pattern = '.*Merge pull request #(\d+).*', replace_command = 'echo "pr_number: $1"' },
 ]
+# Order matters: the first rule that matches wins. The skips were last, so a commit such as
+# `docs: update CHANGELOG.md for main [skip ci]` matched `^docs` and was listed, which is why the
+# changelog reported its own commits as documentation changes.
+#
+# The group prefix orders the sections, because the template groups by this attribute and sorts by
+# it. A reader deciding whether to upgrade needs the break first, then what is new, then what is
+# fixed; the rest is detail and sits below.
 commit_parsers = [
-    { message = "^feat",   group = "Features" },
-    { message = "^fix",    group = "Bug fixes" },
-    { message = "^docs",   group = "Documentation" },
-    { message = "^refactor", group = "Refactoring" },
-    { message = "^perf",   group = "Performance" },
-    { message = "^test",   group = "Tests" },
-    { message = "^build",  group = "Build System" },
-    { message = "^ci",     group = "Continuous Integration" },
-    { message = "^chore",  group = "Chores" },
-    { message = "^revert", group = "Reverts" },
     { message = ".*skip ci.*", skip = true },
     { message = ".*skip release.*", skip = true },
+    { message = "^chore\\(deps\\)", group = "<!-- 5 -->Dependencies" },
+    { footer = ".*BREAKING CHANGE", group = "<!-- 0 -->Breaking changes" },
+    { body = ".*BREAKING CHANGE", group = "<!-- 0 -->Breaking changes" },
+    { message = "^[a-z]+(\\(.+\\))?!:", group = "<!-- 0 -->Breaking changes" },
+    { message = "^feat",   group = "<!-- 1 -->Features" },
+    { message = "^fix",    group = "<!-- 2 -->Bug fixes" },
+    { message = "^perf",   group = "<!-- 3 -->Performance" },
+    { message = "^docs",   group = "<!-- 4 -->Documentation" },
+    { message = "^refactor", group = "<!-- 5 -->Refactoring" },
+    { message = "^test",   group = "<!-- 5 -->Tests" },
+    { message = "^build",  group = "<!-- 5 -->Build System" },
+    { message = "^ci",     group = "<!-- 5 -->Continuous Integration" },
+    { message = "^chore",  group = "<!-- 5 -->Chores" },
+    { message = "^revert", group = "<!-- 2 -->Reverts" },
+    # Total on purpose: without this a commit with no conventional type, or with a typo in one,
+    # becomes its own section named after whatever it starts with. `spark: make the document of a
+    # decode error optional` produced a heading called Spark.
+    { message = ".*", group = "<!-- 6 -->Other" },
 ]
 filter_commits = false
 topo_order = false
