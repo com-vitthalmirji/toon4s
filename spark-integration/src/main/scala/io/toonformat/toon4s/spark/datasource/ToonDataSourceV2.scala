@@ -400,18 +400,23 @@ final private[datasource] class ToonBatchWrite(
     val finalPath = new Path(outputPath)
     val tempPath = new Path(new Path(finalPath, "_temporary"), queryId)
     val fs = finalPath.getFileSystem(conf)
-    if (!fs.exists(tempPath)) return
 
     val moveResult = Try {
-      fs.listStatus(tempPath).foreach { part =>
-        val src = part.getPath
-        val dst = new Path(finalPath, src.getName)
-        if (!fs.rename(src, dst)) {
-          ToonDataSourceV2.raise[Unit](
-            ToonDataSourceV2.CommitFailure(s"Failed to rename $src to $dst")
-          )
+      // Without a staging directory nothing is staged, so a file that a message names is missing
+      val staged =
+        if (fs.exists(tempPath))
+          fs.listStatus(tempPath).filter(_.isFile).map(_.getPath.getName).toSet
+        else Set.empty[String]
+      StagedMove
+        .plan(messages.toVector, tempPath, staged, finalPath)
+        .fold(ToonDataSourceV2.raise, identity)
+        .foreach { move =>
+          if (!fs.rename(move.from, move.to)) {
+            ToonDataSourceV2.raise[Unit](
+              ToonDataSourceV2.CommitFailure(s"Failed to rename ${move.from} to ${move.to}")
+            )
+          }
         }
-      }
     }.toEither
 
     val cleanupResult = Try {
@@ -430,6 +435,54 @@ final private[datasource] class ToonBatchWrite(
 
 }
 
+/** One staged file and its place in the output. */
+final private[datasource] case class StagedMove(from: Path, to: Path)
+
+private[datasource] object StagedMove {
+
+  /**
+   * The moves for the files that the commit messages name, or why none of them may be moved.
+   *
+   * Spark sends a message for each task attempt that it committed. The staging directory can also
+   * hold files of attempts that died or lost to another one; no message names those, so they are
+   * never moved. A file keeps its name, which `ToonDataWriter.nextFilePath` makes unique across
+   * attempts and applications.
+   *
+   * @param staged
+   *   the names of the regular files in the staging directory
+   */
+  def plan(
+      messages: Vector[WriterCommitMessage],
+      staging: Path,
+      staged: Set[String],
+      output: Path,
+  ): Either[ToonDataSourceV2.DataSourceError, Vector[StagedMove]] = {
+    val files = messages.collect {
+      case ToonWriterCommitMessage(paths) =>
+        paths.toVector.map(new Path(_))
+    }.flatten
+
+    def unknownMessage = messages.find {
+      case _: ToonWriterCommitMessage => false
+      case _                          => true
+    }.map(message => s"Unknown commit message: $message")
+    def outsideStaging =
+      files.find(_.getParent != staging).map(f => s"$f is not in the staging directory $staging")
+    // Files of one directory have different names, so only a repeated file can share a destination
+    def listedTwice = files.diff(files.distinct).headOption.map(f => s"$f is listed twice")
+    def missing =
+      files.find(f => !staged(f.getName)).map(f => s"$f is missing or not a regular file")
+
+    unknownMessage
+      .orElse(outsideStaging)
+      .orElse(listedTwice)
+      .orElse(missing)
+      .map(ToonDataSourceV2.CommitFailure(_))
+      .toLeft(files.map(f => StagedMove(f, new Path(output, f.getName))))
+  }
+
+}
+
 final private[datasource] class ToonDataWriterFactory(
     outputPath: String,
     queryId: String,
@@ -443,7 +496,7 @@ final private[datasource] class ToonDataWriterFactory(
     val jobPath = new Path(new Path(outputPath, "_temporary"), queryId)
     val fs = jobPath.getFileSystem(conf.value)
     fs.mkdirs(jobPath)
-    new ToonDataWriter(fs, jobPath, partitionId, taskId, key, maxRowsPerFile, schema)
+    new ToonDataWriter(fs, jobPath, queryId, partitionId, taskId, key, maxRowsPerFile, schema)
   }
 
 }
@@ -454,6 +507,7 @@ final private[datasource] case class ToonWriterCommitMessage(files: Array[String
 final private[datasource] class ToonDataWriter(
     fs: FileSystem,
     jobPath: Path,
+    queryId: String,
     partitionId: Int,
     taskId: Long,
     key: String,
@@ -514,8 +568,12 @@ final private[datasource] class ToonDataWriter(
     }
   }
 
+  // `StagedMove.plan` keeps this name in the output, so it must be unique there. The task id keeps
+  // the attempts of one partition apart. It starts at 0 again in every application, so the query id
+  // keeps the applications apart.
   private def nextFilePath(): Path = {
-    new Path(jobPath, s"${ToonDataSourceV2.WriterFilePrefix}$partitionId-$taskId-$chunkIndex.toon")
+    val prefix = ToonDataSourceV2.WriterFilePrefix
+    new Path(jobPath, s"$prefix$partitionId-$taskId-$queryId-$chunkIndex.toon")
   }
 
 }

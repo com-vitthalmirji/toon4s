@@ -308,6 +308,12 @@ val toonDf = spark.read
   .load()
 ```
 
+`format("toon")` moves only the files of task attempts that Spark committed. A retried or speculative task does not add its rows twice.
+
+Every append adds new files, also from another application. Running the same append again adds its rows again. Use `mode("overwrite")` to replace the output.
+
+The files of a write are moved one by one, not all at once. If a move fails part way, the write fails, but the files that were already moved stay in the output. Running the same append again then adds their rows again. This is still open in [#161](https://github.com/com-vitthalmirji/toon4s/issues/161).
+
 Note: `format("toon")` commit uses filesystem rename semantics. On object stores, rename behavior can differ from HDFS/local filesystems. For object-store-heavy pipelines, prefer `writeToon(...)` and validate commit behavior in your environment.
 
 ### Spark SQL extensions provider
