@@ -20,10 +20,9 @@ import io.toonformat.toon4s.internal.{ParsedTabularHeader, TabularLayout}
  * of mutable [[LineCursor]]. All operations return new cursor states, making the code referentially
  * transparent and easier to reason about.
  *
- * ==Strategy==
- * Instead of replacing the existing [[Decoders]] object (which works and is battle-tested), we
- * provide an alternative implementation that demonstrates the immutable pattern. Users can choose
- * which style to use.
+ * ==Deprecated==
+ * Use [[Decoders]]. This object overflows the stack on a list item (#191) and accepts a duplicate
+ * key in strict mode (#192). It will be removed in 1.0.0 and these will not be fixed (#216).
  *
  * ==Benefits==
  *   - Referential transparency
@@ -41,6 +40,7 @@ import io.toonformat.toon4s.internal.{ParsedTabularHeader, TabularLayout}
  * // Same API as Decoders, but uses immutable cursor internally
  *   }}}
  */
+@deprecated("Use Decoders, which has the same methods. Will be removed in 1.0.0.", "0.12.0")
 object ImmutableDecoders {
 
   /**

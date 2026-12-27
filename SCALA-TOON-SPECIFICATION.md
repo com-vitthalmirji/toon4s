@@ -48,7 +48,7 @@ misinterpret braces inside field entries.
 When rolling out this upgrade across services, storage, or streaming pipelines:
 
 1. **Upgrade readers first**: deploy a `toon4s` version with nested field group decoding
-   (`Toon.decode`, `ImmutableDecoders`, and `Streaming`) before any producer emits them.
+   (`Toon.decode` and `Streaming`) before any producer emits them.
 2. **Enable writers second**: once all consumers can decode nested `{group{sub}}` headers,
    upgrade writers (`Toon.encode`, `Toon.encodeTo`) so previously list-encoded uniform nested
    arrays automatically switch to the more compact nested tabular form.
