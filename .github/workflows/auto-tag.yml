@@ -114,8 +114,18 @@ jobs:
           default_bump: ${{ github.event_name == 'workflow_dispatch' && inputs.bump || github.event_name == 'schedule' && 'patch' || 'false' }}
           tag_prefix: v
           release_branches: main
-          # Only these bump a version on a push. Everything else falls to default_bump, which is
-          # false on a push, so it produces no tag at all.
+          # A type listed here releases; that is what the rule means, so `fix:patch` is literally
+          # "a fix tags a patch". The action has no way to say "this type exists but does not
+          # release", so the only way to stop a type releasing is to leave it out and let it fall
+          # to default_bump, which is false on a push.
+          #
+          # Left out on purpose, all of them released a patch before: fix, docs, chore, refactor,
+          # test, build, ci, revert. They ride along in the next minor, or go out through a
+          # dispatch, or through the fortnightly floor above.
+          #
+          # revert is worth knowing about: undoing something broken is when you most want a
+          # version out, and it does not tag on its own. A revert means somebody is already
+          # watching, so dispatch it.
           custom_release_rules: |
             feat:minor:Features,
             perf:minor:Performance
