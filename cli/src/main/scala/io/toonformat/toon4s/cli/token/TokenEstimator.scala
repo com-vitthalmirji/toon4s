@@ -5,7 +5,8 @@ import com.knuddels.jtokkit.api.{Encoding, EncodingType}
 
 object TokenEstimator {
 
-  private def registry = Encodings.newDefaultEncodingRegistry()
+  /** Slow to build, so it is built once, and only when tokens are counted. */
+  private lazy val registry = Encodings.newDefaultEncodingRegistry()
 
   /** Tokenizer names accepted by `--tokenizer`, matched case-insensitively. */
   val supportedNames: List[String] =

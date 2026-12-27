@@ -47,4 +47,12 @@ class TokenizerOptionSpec extends FunSuite {
     }
   }
 
+  test("an encoding is built once and reused by later calls") {
+    TokenEstimator.supportedNames.foreach {
+      name =>
+        val first = TokenEstimator.resolveEncoding(name)
+        assert(first eq TokenEstimator.resolveEncoding(name), name)
+    }
+  }
+
 }
