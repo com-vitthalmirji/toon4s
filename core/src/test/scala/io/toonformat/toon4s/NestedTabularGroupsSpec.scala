@@ -3,7 +3,7 @@ package io.toonformat.toon4s
 import java.io.StringWriter
 import java.nio.charset.StandardCharsets
 
-import scala.annotation.tailrec
+import scala.annotation.{nowarn, tailrec}
 import scala.collection.immutable.VectorMap
 
 import io.toonformat.toon4s.JsonValue._
@@ -18,6 +18,11 @@ class NestedTabularGroupsSpec extends ScalaCheckSuite {
   private val strictOpts = DecodeOptions(strictness = Strictness.Strict)
 
   private val lenientOpts = DecodeOptions(strictness = Strictness.Lenient)
+
+  // Still tested while it is there; it goes in 1.0.0 (#216)
+  @nowarn("cat=deprecation")
+  private def decodeImmutable(input: String, options: DecodeOptions): JsonValue =
+    ImmutableDecoders.decode(input, options)
 
   private def expectedLf(fixture: String): String = fixture.replace("\r\n", "\n")
 
@@ -136,7 +141,7 @@ class NestedTabularGroupsSpec extends ScalaCheckSuite {
 
         val decoded = decodeOk(encoded1)
         assertEquals(decoded, expectedNormalized)
-        val immutableDecoded = ImmutableDecoders.decode(encoded1, strictOpts)
+        val immutableDecoded = decodeImmutable(encoded1, strictOpts)
         assertEquals(immutableDecoded, expectedNormalized)
         true
     }
@@ -186,7 +191,7 @@ class NestedTabularGroupsSpec extends ScalaCheckSuite {
     cases.foreach {
       case (delim, toon) =>
         assertEquals(decodeOk(toon), expected)
-        assertEquals(ImmutableDecoders.decode(toon, strictOpts), expected)
+        assertEquals(decodeImmutable(toon, strictOpts), expected)
         val reencoded = Toon.encode(expected, EncodeOptions(delimiter = delim)).toOption.get
         assertEquals(reencoded, expectedLf(toon))
         val writer = new StringWriter()
@@ -486,7 +491,7 @@ class NestedTabularGroupsSpec extends ScalaCheckSuite {
       _.isInstanceOf[DecodeError.Range]
     ))
     val _ = intercept[DecodeError.Range] {
-      ImmutableDecoders.decode(extraRowsWithDeclaredLen, boundedLenientOpts)
+      decodeImmutable(extraRowsWithDeclaredLen, boundedLenientOpts)
     }
   }
 

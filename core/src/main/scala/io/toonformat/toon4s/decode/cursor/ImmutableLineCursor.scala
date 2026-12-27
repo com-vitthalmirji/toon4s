@@ -39,6 +39,7 @@ package cursor
  * assert(cursor2.position == 3)
  *   }}}
  */
+@deprecated("Only ImmutableDecoders uses it. Will be removed in 1.0.0.", "0.12.0")
 final case class ImmutableLineCursor private (
     lines: Vector[ParsedLine],
     idx: Int,
@@ -330,6 +331,7 @@ final case class ImmutableLineCursor private (
 
 }
 
+@deprecated("Only ImmutableDecoders uses it. Will be removed in 1.0.0.", "0.12.0")
 object ImmutableLineCursor {
 
   /**

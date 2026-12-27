@@ -18,7 +18,8 @@ a compact, LLM-friendly data format that blends YAML-style indentation with CSV-
 - **Pure functional core**: Zero mutations, total functions, referentially transparent
 - **Type safety first**: sealed ADTs, exhaustive pattern matching, zero unsafe casts, VectorMap for deterministic
   ordering
-- **Stack-safe by design**: @tailrec-verified functions, constant stack usage, handles arbitrarily deep structures
+- **Safe on deep input**: encoding, decoding and JSON parsing return an error after `maxDepth` levels (1,000 by
+  default), also for a value that contains itself
 - **Modern JVM ready**: Virtual thread compatible (no ThreadLocal), streaming optimized, zero dependencies (491KB core
   JAR)
 - **Production hardened**: 500+ passing tests, property-based testing, Either-based error handling, security limits
@@ -314,8 +315,27 @@ Why it helps:
 - Tabular headers reduce hallucinations (model sees explicit columns).
 - Reduced tokens = cheaper prompts; faster iteration = cheaper eval runs.
 
-For response validation, decode the model output using `Toon.decode` (if the LLM responds in TOON) or rehydrate JSON
-responses and compare lengths/keys.
+### Check that no row is missing
+
+A header says how many rows follow, so a text that lost its end can be found out. `Toon.checkRows` answers with numbers:
+
+```scala
+Toon.checkRows(answer) match {
+  case RowCheck.Complete(json)                     => use(json)
+  case RowCheck.Mismatch(declared, actual, header) => log(s"${header.snippet} $actual of $declared rows")
+  case RowCheck.Invalid(error)                     => log(error.getMessage)
+}
+```
+
+`Mismatch` also has `firstMissing`, the number of the first missing row. The last row that is there may be cut too, so
+ask for that one again as well. `Toon.decode` in strict mode finds the same texts, but gives only an error.
+
+What it finds: a table of 50 rows, cut at each of its 650 positions, is found in 625 cases. The other 25 cuts are inside
+the header line or inside the last value, where the rest is still valid TOON. It does not find a row whose values are wrong,
+or rows that are gone together with their header.
+
+To check the answer of a model, ask it to answer in TOON, with the header. JSON or prose has no count to check. The
+model writes that header itself, so if you know how many rows to expect, compare `declared` with your own number too.
 
 See
 also: [Delimiters & headers](./SCALA-TOON-SPECIFICATION.md#delimiters--length-markers), [Strict mode](./SCALA-TOON-SPECIFICATION.md#strict-mode-semantics)
@@ -334,6 +354,21 @@ also: [Delimiters & headers](./SCALA-TOON-SPECIFICATION.md#delimiters--length-ma
 | `Product` (case classes / tuples)                                        | Converted through `productElementNames` + `productIterator`.                                        |
 | `Java time` (`Instant`, `ZonedDateTime`, etc.)                           | ISO‑8601 strings, UTC-normalized for deterministic prompts.                                         |
 | `java.sql.Date`, `java.sql.Time`                                         | Local ISO‑8601 values without a time zone: `2024-02-29`, `13:45:30`.                                |
+
+### Nesting limit
+
+`EncodeOptions.maxDepth` limits how deep objects and arrays may be nested, as `DecodeOptions.maxDepth` does (default:
+`Some(1000)`). A deeper value, or one that contains itself, is a `Left`:
+
+```scala
+val node = scala.collection.mutable.Map[String, Any]("id" -> 1)
+node("self") = node
+
+Toon.encode(node) // Left(Normalization("Exceeded maximum nesting depth of 1000"))
+```
+
+The default fits a stack of 1 MB. Choose a lower limit for threads with a smaller stack. `None` turns the check off, and
+then a value that is too deep overflows the stack.
 
 ### Transforming values while encoding
 
@@ -431,19 +466,24 @@ Quoting vs. unquoted strings (encoder rules):
 | Condition                                   | Needs quotes? | Reason                                               |
 |---------------------------------------------|---------------|------------------------------------------------------|
 | Empty string                                | Yes           | Ambiguous if unquoted.                               |
-| Leading/trailing whitespace                 | Yes           | Preserves spaces.                                    |
+| Leading/trailing space or tab               | Yes           | Spaces around a token are dropped.                   |
 | Contains `:`                                | Yes           | Conflicts with key separators.                       |
 | Contains delimiter (`,`/`\t`/`              | `)            | Yes                                                  | Conflicts with row splitting. |
 | Contains `"` or `\\`                        | Yes           | Must be escaped inside quotes.                       |
 | Contains `[ ] { }`                          | Yes           | Structural tokens.                                   |
-| Contains `\n`, `\r`, `\t`                   | Yes           | Control characters.                                  |
+| Contains a control character (below U+0020) | Yes           | Written as `\n`, `\r`, `\t` or `\uXXXX`.             |
 | Starts with `-` at list depth               | Yes           | Could be parsed as list marker.                      |
+| Starts with `#`                             | Yes           | The line could be read as a comment.                 |
 | Boolean/Null literal: `true`/`false`/`null` | Yes           | Avoids primitive coercion.                           |
-| Looks numeric (e.g., `-12`, `1.2e5`, `01`)  | Yes           | Avoids numeric coercion; leading zeros are reserved. |
+| Looks numeric (e.g., `-12`, `+1`, `01`)     | Yes           | Avoids numeric coercion; leading zeros are reserved. |
+| Whole document, starts with U+FEFF          | Yes           | Would be read as a byte-order mark.                  |
+
+All other characters are written as they are, NBSP and emoji included. A string or key with an unpaired surrogate is
+not valid Unicode: `encode` returns an `EncodeError` for it, and `decode` a `DecodeError`.
 
 ```mermaid
 flowchart TD
-    s["string value"] --> check1{empty or trimmed != value?}
+    s["string value"] --> check1{empty, or space / tab at an end?}
     check1 -- yes --> q[quote]
     check1 -- no --> check2{contains colon / delimiter?}
     check2 -- yes --> q
@@ -594,6 +634,22 @@ These are conscious design decisions:
 **Philosophy**: We refuse shortcuts that compromise **type safety** (Any, asInstanceOf), **purity** (var, while, null),
 or **correctness** (exceptions in happy paths). If a feature can't be implemented purely, we defer it until we find the
 right abstraction.
+
+---
+
+## Stored text with strings that start with `#`
+
+A line that starts with `#`, after any number of spaces, is a comment now, and decoders skip it. Versions of toon4s
+without comment support wrote strings that start with `#` without quotes. Two kinds of stored text are affected:
+
+- A table row whose first cell starts with `#`. Strict mode reports a wrong number of rows, lenient mode skips the row.
+- A document that is nothing but such a string. It decodes to an empty object.
+
+`note: #x`, `- #x` and `tags[2]: #a,#b` are not affected, because these lines start with something else.
+
+To find the lines, run `grep -nE '^ *#' file.toon`. Decode those files with the version that wrote them, for example to
+JSON, and encode the result again with this one. Older versions can read the new text too, so you can rewrite your files
+before you update the readers.
 
 ---
 

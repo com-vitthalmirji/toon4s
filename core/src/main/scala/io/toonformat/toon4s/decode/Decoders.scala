@@ -3,13 +3,14 @@ package decode
 
 import scala.annotation.tailrec
 import scala.collection.immutable.VectorMap
+import scala.util.control.NonFatal
 
 import Parser._
 import Validation._
 import io.toonformat.toon4s.{Constants => C, JsonValue}
 import io.toonformat.toon4s.{DecodeOptions, Delimiter}
 import io.toonformat.toon4s.JsonValue._
-import io.toonformat.toon4s.decode.parsers.DelimitedValuesParser
+import io.toonformat.toon4s.decode.parsers.{DelimitedValuesParser, Token}
 import io.toonformat.toon4s.error.DecodeError
 import io.toonformat.toon4s.internal.{ParsedTabularHeader, TabularLayout}
 
@@ -39,12 +40,31 @@ object Decoders {
     decodeAndExpand(scan, options)
   }
 
+  /** Decodes in strict mode, and answers with the numbers if an array has a wrong count. */
+  private[toon4s] def checkRows(input: String, options: DecodeOptions): RowCheck = {
+    val strict = options.copy(strictness = Strictness.Strict)
+    try {
+      val parsed = readScan(Scanner.toParsedLines(input, strict.indent, strict = true), strict)
+      RowCheck.Complete(PathExpander.expand(parsed, strict))
+    } catch {
+      // An array stamps its header on the way out, so the location is there. Without one the
+      // decode error is still better than wrapping it as unexpected
+      case CountError(declared, actual, error, header) =>
+        header.fold[RowCheck](RowCheck.Invalid(error))(RowCheck.Mismatch(declared, actual, _))
+      case e: DecodeError => RowCheck.Invalid(e)
+      case NonFatal(e)    => RowCheck.Invalid(DecodeError.Unexpected(e.getMessage))
+    }
+  }
+
   private def decodeAndExpand(scan: ScanResult, options: DecodeOptions): JsonValue = {
     val parsed = decodeScan(scan, options)
     PathExpander.expand(parsed, options)
   }
 
   def decodeScan(scan: ScanResult, options: DecodeOptions): JsonValue =
+    CountError.unwrap(readScan(scan, options))
+
+  private def readScan(scan: ScanResult, options: DecodeOptions): JsonValue =
     scan.lines.headOption.fold[JsonValue](emptyObject) { first =>
       val cursor = new LineCursor(scan.lines, scan.blanks)
       if (first.depth > 0) Scope.reject(first, "The first line must not be indented")
@@ -58,11 +78,11 @@ object Decoders {
       cursor: LineCursor,
       options: DecodeOptions,
   ): JsonValue = {
-    val content = first.content.trim
+    val content = first.content
     parseHeader(content, options) match {
     case Some(header) if header._1.info.key.isEmpty =>
       cursor.advance()
-      decodeArray(header, cursor, 0, options)
+      decodeArray(header, first, cursor, 0, options)
     case None if content == "[]" =>
       cursor.advance()
       JArray(Vector.empty)
@@ -139,10 +159,10 @@ object Decoders {
     case Some(header) =>
       val key =
         header._1.info.key.getOrElse(Scope.reject(line, "An array in an object needs a key"))
-      (key, decodeArray(header, cursor, depth, options))
+      (key, decodeArray(header, line, cursor, depth, options))
     case None =>
       val (key, valueStart) = parseKeyToken(content, 0)
-      val token = content.substring(valueStart).trim
+      val token = Token.trim(content.substring(valueStart))
       if (token == "[]") (key, JArray(Vector.empty))
       else if (token.nonEmpty) (key, parsePrimitiveWithValidation(token, options))
       else {
@@ -157,11 +177,14 @@ object Decoders {
   /**
    * Decode an array, whose header has just been read.
    *
+   * @param line
+   *   The line with the header
    * @param depth
    *   Depth of the header
    */
   private def decodeArray(
       header: Header,
+      line: ParsedLine,
       cursor: LineCursor,
       depth: Int,
       options: DecodeOptions,
@@ -169,13 +192,47 @@ object Decoders {
     val (parsed, inlineValues) = header
     val info = parsed.info
     validateDeclaredLength(info.length, options)
-    inlineValues match {
-    case Some(values)                     => decodeInlineArray(info, values, options)
-    case None if parsed.hasExplicitFields =>
-      JArray(decodeTable(parsed, Scope.open(cursor, depth + 1, options), cursor, options))
-    case None =>
-      JArray(decodeList(info, Scope.open(cursor, depth + 1, options), cursor, options))
+    try
+      inlineValues match {
+      case Some(values)                     => decodeInlineArray(info, values, options)
+      case None if parsed.hasExplicitFields =>
+        JArray(decodeTable(parsed, Scope.open(cursor, depth + 1, options), cursor, options))
+      case None =>
+        JArray(decodeList(info, Scope.open(cursor, depth + 1, options), cursor, options))
+      }
+    catch {
+      case e: CountError if e.header.isEmpty =>
+        val extra = if (inlineValues.isEmpty && e.actual > e.declared) extraRows(cursor) else 0
+        throw e.copy(actual = e.actual + extra, header = Some(Scope.location(line)))
     }
+  }
+
+  /** The rows after the next one, which is where strict mode stopped because it was too many. */
+  private def extraRows(cursor: LineCursor): Int = {
+    @tailrec
+    def loop(depth: Int, rows: Int): Int = cursor.peek match {
+    case Some(line) if line.depth >= depth =>
+      cursor.advance()
+      loop(depth, if (line.depth == depth) rows + 1 else rows)
+    case _ => rows
+    }
+
+    cursor.next().fold(0)(line => loop(line.depth, 0))
+  }
+
+  /**
+   * If the text ends inside a row and more rows are declared, the array is short. That says more
+   * than the error in the row that was cut off.
+   */
+  private def endsTooEarly(
+      header: ArrayHeaderInfo,
+      wholeRows: Int,
+      cursor: LineCursor,
+  ): PartialFunction[Throwable, Nothing] = {
+    case e: DecodeError if cursor.atEnd && wholeRows + 1 < header.length =>
+      throw CountError(header.length, wholeRows, e)
+    case e: CountError if cursor.atEnd && wholeRows + 1 < header.length =>
+      throw CountError(header.length, wholeRows, e.error)
   }
 
   private def decodeInlineArray(
@@ -201,7 +258,10 @@ object Decoders {
       case Some(line) if isListItem(line.content) =>
         validateNextItem(items.length, header.length, "list array items", options)
         cursor.advance()
-        loop(items :+ decodeListItem(line, cursor, scope.depth, options))
+        val item =
+          try decodeListItem(line, cursor, scope.depth, options)
+          catch endsTooEarly(header, items.length, cursor)
+        loop(items :+ item)
       case Some(line) => Scope.reject(line, "Expected a list item")
       case None       => items
       }
@@ -231,14 +291,14 @@ object Decoders {
       options: DecodeOptions,
   ): JsonValue = {
     validateDepth(depth, options)
-    val content = line.content.substring(C.ListItemMarker.length).trim
+    val content = Token.trim(line.content.substring(C.ListItemMarker.length))
     if (content.isEmpty) emptyObject
     else
       parseHeader(content, options) match {
       case Some(header) if header._1.info.key.isEmpty =>
         if (header._1.hasExplicitFields)
           Scope.reject(line, "A table in a list needs a key")
-        decodeArray(header, cursor, depth, options)
+        decodeArray(header, line, cursor, depth, options)
       case None if content == "[]"   => JArray(Vector.empty)
       case None if isScalar(content) => parsePrimitiveWithValidation(content, options)
       case _                         =>
@@ -256,11 +316,17 @@ object Decoders {
     val encodeKey: (String, Boolean) => String =
       (name, quoted) => InternalKeyEncoding.encode(name, quoted, options.expandPaths)
 
+    def nextRow(count: Int): Option[Vector[JsonValue]] =
+      try
+        TabularRows
+          .next(header.info, scope, count, cursor, options)
+          .map(_.map(mapTokenToPrimitive))
+      catch endsTooEarly(header.info, count, cursor)
+
     @tailrec
     def loop(rows: Vector[JsonValue]): Vector[JsonValue] =
-      TabularRows.next(header.info, scope, rows.length, cursor, options) match {
-      case Some(cells) =>
-        val primitives = cells.map(mapTokenToPrimitive)
+      nextRow(rows.length) match {
+      case Some(primitives) =>
         loop(rows :+ TabularLayout.materializeRow(primitives, header.fields, encodeKey))
       case None => rows
       }

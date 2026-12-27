@@ -6,21 +6,18 @@ import scala.util.Random
 import munit.FunSuite
 
 /**
- * The hand-rolled character scanners must be byte-identical to the regexes they replaced. The
- * reference here uses the original patterns; production uses the manual scans.
+ * The hand-rolled character scanners must agree with the rules of spec sections 7.2 and 7.3. The
+ * reference here uses the regexes of the spec; production uses the manual scans.
  */
 class QuotingScanEquivalenceSpec extends FunSuite {
 
   private val keyRegex = "^[A-Za-z_][A-Za-z0-9_.]*$".r
 
-  private val numRegex = "^-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$".r
-
-  private val zeroRegex = "^0\\d+$".r
+  private val numRegex = "^[+-]?[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$".r
 
   private val structural = Set('"', '\\', '[', ']', '{', '}', '\n', '\r', '\t')
 
-  private def refNumericLike(v: String): Boolean =
-    numRegex.matches(v) || zeroRegex.matches(v)
+  private def refNumericLike(v: String): Boolean = numRegex.matches(v)
 
   private def refBooleanOrNull(v: String): Boolean =
     v == "true" || v == "false" || v == "null"
@@ -28,11 +25,12 @@ class QuotingScanEquivalenceSpec extends FunSuite {
   private def refSafeUnquoted(v: String, delim: Delimiter): Boolean = {
     val basic =
       v.nonEmpty &&
-        !Character.isWhitespace(v.charAt(0)) &&
-        !Character.isWhitespace(v.charAt(v.length - 1)) &&
+        !" \t".contains(v.charAt(0)) &&
+        !" \t".contains(v.charAt(v.length - 1)) &&
         !v.contains(':') &&
         !v.contains(delim.char) &&
-        !v.startsWith("-")
+        !v.startsWith("-") &&
+        !v.startsWith("#")
     basic &&
     !refBooleanOrNull(v) &&
     !refNumericLike(v) &&
@@ -75,6 +73,14 @@ class QuotingScanEquivalenceSpec extends FunSuite {
     "12.34.56",
     "--5",
     "+5",
+    "+5.0e-1",
+    "+",
+    "#",
+    "#a",
+    "a#",
+    "+-5",
+    "\u00a0a",
+    "a\u2003",
     "0.0",
     "0e0",
     "1E10",
@@ -92,7 +98,7 @@ class QuotingScanEquivalenceSpec extends FunSuite {
   private val delimiters = List(Delimiter.Comma, Delimiter.Tab, Delimiter.Pipe)
 
   private val alphabet =
-    ("abcXYZ012._-+eE. \t:,|[]{}\"\\" + "\n").toCharArray
+    ("abcXYZ012._-+#eE. \t:,|[]{}\"\\" + "\n").toCharArray
 
   private def randomStrings(seed: Long, count: Int): Seq[String] = {
     val rnd = new Random(seed)
@@ -102,13 +108,13 @@ class QuotingScanEquivalenceSpec extends FunSuite {
     }
   }
 
-  test("isValidUnquotedKey matches the original regex") {
+  test("isValidUnquotedKey matches the regex") {
     (curated ++ randomStrings(1L, 20000)).foreach { s =>
       assertEquals(Primitives.isValidUnquotedKey(s), keyRegex.matches(s), s"key [$s]")
     }
   }
 
-  test("isSafeUnquoted matches the original regex-based reference") {
+  test("isSafeUnquoted matches the regex-based reference") {
     val samples = curated ++ randomStrings(2L, 20000)
     samples.foreach { s =>
       delimiters.foreach { d =>

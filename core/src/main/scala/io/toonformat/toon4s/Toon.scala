@@ -3,8 +3,7 @@ package io.toonformat.toon4s
 import scala.util.Try
 
 import io.toonformat.toon4s.decode.Decoders
-import io.toonformat.toon4s.error.{DecodeError, EncodeError}
-import io.toonformat.toon4s.util.EitherUtils._
+import io.toonformat.toon4s.error.DecodeError
 
 /**
  * Main entry point for the TOON (Token-Oriented Object Notation) format.
@@ -68,12 +67,7 @@ object Toon {
    *   }}}
    */
   def encode(value: Any, options: EncodeOptions = EncodeOptions()): EncodeResult[String] =
-    for {
-      normalized <- Try(internal.Normalize.toJson(value)).toEitherMap(t =>
-        EncodeError.Normalization(t.getMessage)
-      )
-      out <- internal.Encoding.encode(normalized, options)
-    } yield out
+    internal.Encoding.encode(value, options)
 
   /**
    * Encodes a value to TOON format and writes to a Writer.
@@ -92,7 +86,8 @@ object Toon {
    * @param options
    *   Encoding options
    * @return
-   *   Right(()) on success, Left(error) on failure
+   *   Right(()) on success, Left(error) on failure. After a failure, part of the document may
+   *   already be in `out`.
    *
    * @example
    *   {{{
@@ -118,12 +113,7 @@ object Toon {
       out: java.io.Writer,
       options: EncodeOptions = EncodeOptions(),
   ): EncodeResult[Unit] =
-    for {
-      normalized <- Try(internal.Normalize.toJson(value)).toEitherMap(t =>
-        EncodeError.Normalization(t.getMessage)
-      )
-      _ <- internal.Encoding.encodeTo(normalized, out, options)
-    } yield ()
+    internal.Encoding.encodeTo(value, out, options)
 
   /**
    * Decodes a TOON string to a JsonValue.
@@ -151,6 +141,28 @@ object Toon {
       case err: DecodeError => err
       case other            => DecodeError.Unexpected(other.getMessage)
     }
+
+  /**
+   * Checks that a text has the rows that its headers declare, and decodes it.
+   *
+   * For a text that may have lost its end on the way, such as the answer of a model. The check is
+   * the one of strict mode, whatever `options` says.
+   *
+   * It can not see a cut inside the header line, or inside the last value of the last row: what is
+   * left there is a valid text. When rows are missing, the last row that is there may be cut too,
+   * so ask for that one again.
+   *
+   * @example
+   *   {{{
+   * Toon.checkRows("users[3]{id,name}:\n  1,Ada\n  2,B") match {
+   *   case RowCheck.Complete(json)                => json
+   *   case RowCheck.Mismatch(declared, actual, _) => // 3 and 2
+   *   case RowCheck.Invalid(error)                => // not valid for another reason
+   * }
+   *   }}}
+   */
+  def checkRows(input: String, options: DecodeOptions = DecodeOptions()): RowCheck =
+    Decoders.checkRows(input, options)
 
   /**
    * Encodes a value to TOON format, throwing an exception on error.

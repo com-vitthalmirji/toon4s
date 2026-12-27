@@ -1,6 +1,7 @@
 package io.toonformat.toon4s
 package decode
 
+import scala.annotation.tailrec
 import scala.collection.immutable.VectorMap
 
 import io.toonformat.toon4s.JsonValue
@@ -11,57 +12,81 @@ private[decode] object PathExpander {
 
   private val IdentifierSegmentPattern = "^[A-Za-z_][A-Za-z0-9_]*$".r
 
-  def expand(value: JsonValue, options: DecodeOptions): JsonValue = {
-    if (options.expandPaths != PathExpansion.Safe) value
-    else expandValue(value, options.strictness == Strictness.Strict)
-  }
+  def expand(value: JsonValue, options: DecodeOptions): JsonValue =
+    if (options.expandPaths == PathExpansion.Safe) expandValue(value, 0, options) else value
 
-  private def expandValue(value: JsonValue, strict: Boolean): JsonValue = value match {
-  case JObj(fields) =>
-    val expanded = expandObject(fields, strict)
-    if (expanded eq fields) value else JObj(expanded)
-  case JArray(values) =>
-    var changed = false
-    var i = 0
-    while (!changed && i < values.length) {
-      if (!(expandValue(values(i), strict) eq values(i))) changed = true
-      i += 1
+  /**
+   * The value with its dotted keys expanded, or the same instance if it has none.
+   *
+   * Each value is expanded only once, since twice per level doubles the time with every level. The
+   * loops keep the stack small, so that `maxDepth` levels fit into it.
+   *
+   * @param depth
+   *   How many objects are around the value. A dotted key counts once per segment. Arrays do not
+   *   count, because the decoder has already limited the depth of their lines.
+   */
+  private def expandValue(value: JsonValue, depth: Int, options: DecodeOptions): JsonValue =
+    value match {
+    case JObj(fields) =>
+      Validation.validateDepth(depth, options)
+      val expanded = expandFields(fields, depth, options)
+      if (expanded eq fields) value else JObj(expanded)
+    case JArray(values) =>
+      val expanded = expandItems(values, 0, depth, options)
+      if (expanded eq values) value else JArray(expanded)
+    case other => other
     }
-    if (!changed) value else JArray(values.map(v => expandValue(v, strict)))
-  case other => other
-  }
 
-  private def expandObject(
+  private def expandFields(
       fields: VectorMap[String, JsonValue],
-      strict: Boolean,
+      depth: Int,
+      options: DecodeOptions,
   ): VectorMap[String, JsonValue] = {
-    // Fast path: nothing to decode or expand and no child changes, so return fields unchanged.
-    var needsWork = false
-    val probe = fields.iterator
-    while (!needsWork && probe.hasNext) {
-      val (key, rawValue) = probe.next()
-      val (rawKey, wasQuoted) = InternalKeyEncoding.decode(key)
-      if (wasQuoted || (rawKey.contains(".") && isEligiblePath(rawKey))) needsWork = true
-      else if (!(expandValue(rawValue, strict) eq rawValue)) needsWork = true
-    }
-    if (!needsWork) return fields
+    val strict = options.strictness == Strictness.Strict
+    val rest = fields.iterator
 
-    var acc = VectorMap.empty[String, JsonValue]
-    fields.foreach {
-      case (key, rawValue) =>
-        val value = expandValue(rawValue, strict)
-        val (rawKey, wasQuoted) =
-          InternalKeyEncoding.decode(key)
-        if (wasQuoted) acc = acc + (rawKey -> value)
+    // `expanded` is None as long as every field is the same as before
+    @tailrec
+    def loop(expanded: Option[VectorMap[String, JsonValue]]): VectorMap[String, JsonValue] =
+      if (!rest.hasNext) expanded.getOrElse(fields)
+      else {
+        val (key, value) = rest.next()
+        val (name, quoted) = InternalKeyEncoding.decode(key)
+        val path = if (quoted) None else pathOf(name)
+        val levels = path.fold(1)(_.length)
+        if (levels > 1) Validation.validateDepth(depth + levels - 1, options)
+        val newValue = expandValue(value, depth + levels, options)
+        if (expanded.isEmpty && !quoted && path.isEmpty && (newValue eq value)) loop(None)
         else {
-          val segments =
-            if (rawKey.contains(".") && isEligiblePath(rawKey)) rawKey.split("\\.", -1).toVector
-            else Vector(rawKey)
-          acc = mergeSegments(acc, segments, value, strict, pathKey = rawKey)
+          val before = expanded.getOrElse(fields.takeWhile(_._1 != key))
+          val after =
+            if (quoted) before.updated(name, newValue)
+            else mergeSegments(before, path.getOrElse(Vector(name)), newValue, strict, name)
+          loop(Some(after))
         }
-    }
-    acc
+      }
+
+    loop(None)
   }
+
+  @tailrec
+  private def expandItems(
+      items: Vector[JsonValue],
+      index: Int,
+      depth: Int,
+      options: DecodeOptions,
+  ): Vector[JsonValue] =
+    if (index == items.length) items
+    else {
+      val item = items(index)
+      val expanded = expandValue(item, depth, options)
+      val next = if (expanded eq item) items else items.updated(index, expanded)
+      expandItems(next, index + 1, depth, options)
+    }
+
+  /** The segments of a dotted key, or None if the key is not a path. */
+  private def pathOf(key: String): Option[Vector[String]] =
+    if (key.contains(".") && isEligiblePath(key)) Some(key.split("\\.", -1).toVector) else None
 
   private def isEligiblePath(key: String): Boolean = {
     val segments = key.split("\\.", -1)

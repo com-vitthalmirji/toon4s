@@ -2,6 +2,7 @@ package io.toonformat.toon4s
 
 import java.io.StringReader
 
+import scala.annotation.nowarn
 import scala.collection.immutable.VectorMap
 
 import io.toonformat.toon4s.JsonValue._
@@ -18,6 +19,11 @@ import org.scalacheck.Prop._
 class EmptyArrayAndCellParitySpec extends ScalaCheckSuite {
 
   private val strictOpts = DecodeOptions(strictness = Strictness.Strict)
+
+  // Still tested while it is there; it goes in 1.0.0 (#216)
+  @nowarn("cat=deprecation")
+  private def decodeImmutable(input: String, options: DecodeOptions): JsonValue =
+    ImmutableDecoders.decode(input, options)
 
   private val delimiters = List(Delimiter.Comma, Delimiter.Tab, Delimiter.Pipe)
 
@@ -36,7 +42,7 @@ class EmptyArrayAndCellParitySpec extends ScalaCheckSuite {
     assertEquals(PrimitiveParser.parsePrimitiveToken(" \"[]\" "), JString("[]"))
 
     assertEquals(decodeParity("[]"), Right(JArray(Vector.empty)))
-    assertEquals(ImmutableDecoders.decode("[]", strictOpts), JArray(Vector.empty))
+    assertEquals(decodeImmutable("[]", strictOpts), JArray(Vector.empty))
     assertEquals(decodeParity("\"[]\""), Right(JString("[]")))
 
     val fieldInput = "items: []\nquoted: \"[]\""
@@ -44,7 +50,7 @@ class EmptyArrayAndCellParitySpec extends ScalaCheckSuite {
       VectorMap("items" -> JArray(Vector.empty), "quoted" -> JString("[]"))
     )
     assertEquals(decodeParity(fieldInput), Right(fieldExpected))
-    assertEquals(ImmutableDecoders.decode(fieldInput, strictOpts), fieldExpected)
+    assertEquals(decodeImmutable(fieldInput, strictOpts), fieldExpected)
 
     val bareListInput = "items[3]:\n  - []\n  - \"[]\"\n  - [1]: x"
     assertEquals(
@@ -93,7 +99,7 @@ class EmptyArrayAndCellParitySpec extends ScalaCheckSuite {
       assertEquals(decodeParity(inlineInput), Right(inlineExpected))
       val rootInline = s"[2$hdrDelim]: []${sep}x"
       assertEquals(
-        ImmutableDecoders.decode(rootInline, strictOpts),
+        decodeImmutable(rootInline, strictOpts),
         JArray(Vector(JString("[]"), JString("x"))),
       )
 

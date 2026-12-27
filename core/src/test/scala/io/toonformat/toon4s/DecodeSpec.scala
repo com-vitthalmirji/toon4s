@@ -3,7 +3,7 @@ package io.toonformat.toon4s
 import scala.collection.immutable.VectorMap
 
 import io.toonformat.toon4s.JsonValue._
-import io.toonformat.toon4s.error.DecodeError
+import io.toonformat.toon4s.error.{DecodeError, ErrorLocation}
 import munit.FunSuite
 
 class DecodeSpec extends FunSuite {
@@ -285,6 +285,40 @@ class DecodeSpec extends FunSuite {
     assertEquals(
       Toon.decodeFrom(new java.io.StringReader(input), lenientOpts),
       Toon.decode(input, lenientOpts),
+    )
+  }
+
+  // The examples of #191 and #192, which ImmutableDecoders gets wrong
+  private def decodeModes(input: String): (DecodeResult[JsonValue], DecodeResult[JsonValue]) =
+    (
+      Toon.decode(input, DecodeOptions(strictness = Strictness.Strict)),
+      Toon.decode(input, DecodeOptions(strictness = Strictness.Lenient)),
+    )
+
+  test("a list with one item is decoded in both modes") {
+    val expected = Right(JObj(VectorMap("items" -> JArray(Vector(JString("x"))))))
+    assertEquals(decodeModes("items[1]:\n  - x"), (expected, expected))
+  }
+
+  test("a duplicate key is an error in strict mode, and the last value wins in lenient mode") {
+    val (strict, lenient) = decodeModes("key: 1\nkey: 2")
+    val location = Some(ErrorLocation(2, 1, "key: 2"))
+    assertEquals(
+      strict,
+      Left(DecodeError.Syntax("Duplicate key 'key' at the same depth", location)),
+    )
+    assertEquals(lenient, Right(JObj(VectorMap("key" -> JNumber(BigDecimal(2))))))
+  }
+
+  test("a blank line inside a list is an error in strict mode only") {
+    val (strict, lenient) = decodeModes("items[2]:\n  - a\n\n  - b")
+    assertEquals(
+      strict,
+      Left(DecodeError.Syntax("Blank lines inside list array are not allowed")),
+    )
+    assertEquals(
+      lenient,
+      Right(JObj(VectorMap("items" -> JArray(Vector(JString("a"), JString("b")))))),
     )
   }
 

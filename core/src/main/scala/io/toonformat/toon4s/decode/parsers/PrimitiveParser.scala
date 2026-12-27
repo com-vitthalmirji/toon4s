@@ -53,7 +53,7 @@ object PrimitiveParser {
    *   }}}
    */
   def parsePrimitiveToken(token: String): JsonValue = {
-    val trimmed = token.trim
+    val trimmed = Token.trim(token)
 
     // Empty string case
     if (trimmed.isEmpty) JsonValue.JString("")
