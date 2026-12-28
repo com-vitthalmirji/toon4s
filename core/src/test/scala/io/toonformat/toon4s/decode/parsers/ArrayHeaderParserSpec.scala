@@ -19,4 +19,17 @@ class ArrayHeaderParserSpec extends FunSuite {
     }
   }
 
+  test("deprecated strictness overload delegates to bracket parsing") {
+    val method = ArrayHeaderParser.getClass.getMethod(
+      "parseBracketSegment",
+      classOf[String],
+      classOf[Delimiter],
+      java.lang.Boolean.TYPE,
+    )
+    assertEquals(
+      method.invoke(ArrayHeaderParser, "5", Delimiter.Comma, java.lang.Boolean.valueOf(true)),
+      ArrayHeaderParser.parseBracketSegment("5", Delimiter.Comma),
+    )
+  }
+
 }
