@@ -132,7 +132,7 @@ class ToonDataSourceV2Test extends SparkTestSuite {
 
       val writer = new ToonBatchWrite(
         queryId = queryId,
-        outputPath = s"failrename://${outputDir.getAbsolutePath}",
+        outputPath = new Path(s"failrename://${outputDir.getAbsolutePath}"),
         key = "users",
         maxRowsPerFile = 10,
         schema = StructType(Seq(StructField("id", IntegerType))),

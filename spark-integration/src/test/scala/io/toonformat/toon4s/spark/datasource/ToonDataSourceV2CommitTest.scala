@@ -31,7 +31,7 @@ class ToonDataSourceV2CommitTest extends FunSuite {
     )
 
   private def write(output: JPath, queryId: String): ToonBatchWrite =
-    new ToonBatchWrite(queryId, output.toUri.toString, "rows", 1, schema, conf)
+    new ToonBatchWrite(queryId, new Path(output.toUri), "rows", 1, schema, conf)
 
   // One task attempt that has written its rows, one file each, and has not committed yet
   private def attempt(output: JPath, queryId: String, partition: Int, taskId: Long)(
@@ -39,7 +39,14 @@ class ToonDataSourceV2CommitTest extends FunSuite {
   ): DataWriter[InternalRow] = {
     val serializableConf = new SerializableConfiguration(conf)
     val writer =
-      new ToonDataWriterFactory(output.toUri.toString, queryId, "rows", 1, schema, serializableConf)
+      new ToonDataWriterFactory(
+        new Path(output.toUri),
+        queryId,
+        "rows",
+        1,
+        schema,
+        serializableConf,
+      )
         .createWriter(partition, taskId)
     ids.foreach(id => writer.write(InternalRow(id)))
     writer

@@ -184,7 +184,7 @@ final private[datasource] class ToonScanBuilder(options: CaseInsensitiveStringMa
     val path = requirePath(options).fold(ToonDataSourceV2.raise, identity)
     val fs = path.getFileSystem(activeHadoopConf())
     val files = listVisibleFiles(fs, path)
-    files.map(f => ToonInputPartition(f.toUri.toString)).toArray
+    files.map(ToonInputPartition(_)).toArray
   }
 
   override def createReaderFactory(): PartitionReaderFactory = {
@@ -228,14 +228,14 @@ final private[datasource] class ToonScanBuilder(options: CaseInsensitiveStringMa
 
 }
 
-final private[datasource] case class ToonInputPartition(path: String) extends InputPartition
+final private[datasource] case class ToonInputPartition(path: Path) extends InputPartition
 
 final private[datasource] class ToonPartitionReaderFactory(conf: SerializableConfiguration)
     extends PartitionReaderFactory {
 
   override def createReader(partition: InputPartition): PartitionReader[InternalRow] = {
     val path = partition match {
-    case ToonInputPartition(value) => new Path(value)
+    case ToonInputPartition(value) => value
     case _                         =>
       ToonDataSourceV2.raise(
         ToonDataSourceV2.InvalidOption("partition", "unsupported partition type")
@@ -339,7 +339,7 @@ final private[datasource] class ToonWriteBuilder(
           }
           new ToonBatchWrite(
             queryId = queryId,
-            outputPath = outputPath.toUri.toString,
+            outputPath = outputPath,
             key = key,
             maxRowsPerFile = maxRowsPerFile,
             schema = schema,
@@ -378,7 +378,7 @@ final private[datasource] class ToonWriteBuilder(
 
 final private[datasource] class ToonBatchWrite(
     queryId: String,
-    outputPath: String,
+    outputPath: Path,
     key: String,
     maxRowsPerFile: Int,
     schema: StructType,
@@ -397,9 +397,8 @@ final private[datasource] class ToonBatchWrite(
   }
 
   override def commit(messages: Array[WriterCommitMessage]): Unit = {
-    val finalPath = new Path(outputPath)
-    val tempPath = new Path(new Path(finalPath, "_temporary"), queryId)
-    val fs = finalPath.getFileSystem(conf)
+    val tempPath = new Path(new Path(outputPath, "_temporary"), queryId)
+    val fs = outputPath.getFileSystem(conf)
 
     val moveResult = Try {
       // Without a staging directory nothing is staged, so a file that a message names is missing
@@ -408,7 +407,7 @@ final private[datasource] class ToonBatchWrite(
           fs.listStatus(tempPath).filter(_.isFile).map(_.getPath.getName).toSet
         else Set.empty[String]
       StagedMove
-        .plan(messages.toVector, tempPath, staged, finalPath)
+        .plan(messages.toVector, tempPath, staged, outputPath)
         .fold(ToonDataSourceV2.raise, identity)
         .foreach { move =>
           if (!fs.rename(move.from, move.to)) {
@@ -484,7 +483,7 @@ private[datasource] object StagedMove {
 }
 
 final private[datasource] class ToonDataWriterFactory(
-    outputPath: String,
+    outputPath: Path,
     queryId: String,
     key: String,
     maxRowsPerFile: Int,
