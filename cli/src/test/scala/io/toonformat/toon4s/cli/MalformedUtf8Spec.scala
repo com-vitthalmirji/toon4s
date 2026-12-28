@@ -20,9 +20,9 @@ class MalformedUtf8Spec extends FunSuite {
   private def fromStdin(content: Array[Byte]): Either[String, String] =
     Main.readUtf8(Paths.get("-"), new ByteArrayInputStream(content))
 
-  // The message of MalformedInputException; a missing file, for example, would give another one
+  // A missing file, for example, would give another message
   private def isMalformed(result: Either[String, Any]): Boolean =
-    result.left.exists(_.startsWith("Failed to read input: Input length = "))
+    result.left.exists(_.startsWith("Failed to read input: Not valid UTF-8 at byte offset "))
 
   private val malformed = List(
     "a stray byte" -> bytes(0x61, 0xFF, 0x62),
