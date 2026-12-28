@@ -115,7 +115,11 @@ abstract class TreeWalker[Tree] {
    * This is the universal adapter - works with any tree structure as long as you implement the as*
    * methods above.
    *
-   * Stack-safe implementation using explicit stack for deep nesting.
+   * Not stack-safe: this method calls itself for each level of nested arrays and objects, so a
+   * deeply nested tree ends in a `StackOverflowError`. With a thread stack of 1 MB this can happen
+   * from about 1,000 levels, and earlier if the stack is smaller or already partly used.
+   * `scala.util.Try` does not catch this error, and it does not arrive as a typed `DecodeError`.
+   * Check the depth of a tree from untrusted or machine-generated input before you pass it.
    *
    * @param tree
    *   The tree to traverse
