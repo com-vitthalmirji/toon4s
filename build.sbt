@@ -93,6 +93,9 @@ lazy val core = (project in file("core"))
       "org.scalameta"  %% "munit"            % "1.2.1"  % Test,
       "org.scalacheck" %% "scalacheck"       % "1.19.0" % Test,
       "org.scalameta"  %% "munit-scalacheck" % "1.2.0"  % Test,
+      // The reference for our JSON parser in SimpleJsonReferenceSpec. Before 2.23.0 it took
+      // some other characters for the hex digits of a unicode escape (jackson-core#1787).
+      "com.fasterxml.jackson.core" % "jackson-databind" % "2.23.1" % Test,
     ),
     scalacOptions ++= commonScalacOptions,
     // ScalaDoc configuration

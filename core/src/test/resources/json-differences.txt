@@ -1,0 +1,4 @@
+# Where SimpleJson and Jackson do not agree: case | how | reason
+# The test fails when a difference is missing here, and when one of these is gone.
+limits/arrays 1002 deep | only Jackson accepts it | SimpleJson.parse stops at the depth limit of EncodeOptions, so that deep input cannot overflow the stack (#193)
+corpus/i_object_key_lone_2nd_surrogate.json | only SimpleJson accepts it | One half of a surrogate pair as an escape in a key. The grammar of RFC 8259 allows it, and we accept it in keys and values. Jackson accepts it only in values (jackson-core#1683)
