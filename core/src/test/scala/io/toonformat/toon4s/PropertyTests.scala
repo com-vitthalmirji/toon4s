@@ -4,7 +4,7 @@ import scala.collection.immutable.VectorMap
 
 import io.toonformat.toon4s.JsonValue._
 import munit.ScalaCheckSuite
-import org.scalacheck.{Arbitrary, Gen, Test}
+import org.scalacheck.{Gen, Shrink, Test}
 import org.scalacheck.Prop._
 
 /**
@@ -17,13 +17,66 @@ class PropertyTests extends ScalaCheckSuite {
 
   // ===== Generators =====
 
+  /**
+   * Characters with a meaning in TOON, or that a decoder could trim or drop. Keys and strings both
+   * draw from this list. Each entry is well-formed text, so that joined entries are too.
+   */
+  private val specialCharacters: List[String] =
+    Delimiter.values.map(_.char.toString) ++ List(
+      ":",
+      "#",
+      "-",
+      "\"",
+      "\\",
+      "[",
+      "]",
+      "{",
+      "}",
+      ".",
+      " ",
+      "\n",
+      "\r",
+      "\u0001", // control character without a short escape
+      "\u00A0", // no-break space
+      "\uFEFF", // byte order mark
+      "\u0301", // combining mark
+      "\u2028", // line separator
+      "\uD83D\uDE00", // surrogate pair
+    )
+
+  /** The one special character that no TOON text can hold. */
+  private val loneSurrogates: List[String] = List("\uD83D", "\uDE00")
+
+  /** Strings that are another type without quotes. */
+  private val literalLookalikes: List[String] =
+    List("true", "false", "null", "123", "-1", "05", "1.5", "1e5")
+
+  /**
+   * Mostly plain text, so that ordinary shapes are still covered. The other strings are short,
+   * because a rule is only tested by a string that no other rule puts in quotes.
+   */
+  val genText: Gen[String] = {
+    val character = Gen.frequency(
+      2 -> Gen.alphaNumChar.map(_.toString),
+      1 -> Gen.oneOf(specialCharacters),
+    )
+    Gen.frequency(
+      4 -> Gen.alphaNumStr,
+      3 -> genList(0, 4, character).map(_.mkString),
+      1 -> Gen.oneOf(literalLookalikes),
+    )
+  }
+
+  /** The size is part of the generated value, so it differs from case to case. */
+  private def genList[A](min: Int, max: Int, item: Gen[A]): Gen[List[A]] =
+    Gen.choose(min, max).flatMap(Gen.listOfN(_, item))
+
   /** Generate valid primitive JsonValue instances. */
-  val genPrimitive: Gen[JsonValue] = Gen.oneOf(
-    Gen.oneOf(true, false).map(JBool.apply),
-    Gen
-      .choose(-1000000.0, 1000000.0)
-      .map(d => JNumber(BigDecimal(d))),
-    Gen.alphaNumStr.map(JString.apply),
+  val genPrimitive: Gen[JsonValue] = Gen.frequency(
+    1 -> Gen.const(JNull),
+    1 -> Gen.oneOf(true, false).map(JBool.apply),
+    1 -> Gen.choose(-1000000.0, 1000000.0).map(d => JNumber(BigDecimal(d))),
+    3 -> genText.map(JString.apply),
   )
 
   /** Generate small valid JsonValue instances (depth-limited to avoid stack overflow). */
@@ -34,44 +87,45 @@ class PropertyTests extends ScalaCheckSuite {
         5 -> genPrimitive,
         2 -> genArray(depth),
         2 -> genObject(depth),
+        1 -> genTable,
       )
   }
 
-  def genArray(depth: Int): Gen[JArray] = {
-    val maxSize = if (depth > 1) 5 else 10
-    Gen.listOfN(Gen.choose(0, maxSize).sample.getOrElse(3), genJsonValue(depth - 1)).map {
-      items => JArray(items.toVector)
-    }
+  private def maxSize(depth: Int): Int = if (depth > 1) 5 else 10
+
+  def genArray(depth: Int): Gen[JArray] =
+    genList(0, maxSize(depth), genJsonValue(depth - 1)).map(items => JArray(items.toVector))
+
+  def genObject(depth: Int): Gen[JObj] =
+    genList(1, maxSize(depth), Gen.zip(genText, genJsonValue(depth - 1)))
+      .map(fields => JObj(VectorMap.from(fields)))
+
+  /** Rows with the same keys, which independent objects almost never have. */
+  val genTable: Gen[JArray] = for {
+    keys <- genList(1, 4, genText).map(_.distinct)
+    rows <- genList(1, 4, Gen.listOfN(keys.size, genPrimitive))
+  } yield JArray(rows.map(row => JObj(VectorMap.from(keys.zip(row)))).toVector)
+
+  // ===== Shrinking =====
+
+  /** Removes whole code points, because half a surrogate pair would fail for another reason. */
+  implicit private val shrinkText: Shrink[String] = {
+    val codePoints = Shrink.shrinkContainer[List, Int](identity, Shrink.shrinkAny, implicitly)
+    Shrink.xmap[List[Int], String](
+      _.map(codePoint => new String(Character.toChars(codePoint))).mkString,
+      _.codePoints.toArray.toList,
+    )(codePoints)
   }
 
-  def genObject(depth: Int): Gen[JObj] = {
-    val maxSize = if (depth > 1) 5 else 10
-    Gen
-      .listOfN(
-        Gen.choose(1, maxSize).sample.getOrElse(3), // At least 1 field
-        for {
-          key <- Gen.alphaNumStr.suchThat(s => s.nonEmpty && s.length > 0)
-          value <- genJsonValue(depth - 1)
-        } yield (key, value),
-      )
-      .suchThat(_.nonEmpty) // Ensure non-empty
-      .map {
-        pairs => JObj(VectorMap.from(pairs))
-      }
+  /** ScalaCheck can't shrink a JsonValue by itself. A part of the value is tried first. */
+  implicit private lazy val shrinkJson: Shrink[JsonValue] = Shrink.withLazyList {
+    case JString(text) => Shrink.shrink(text).to(LazyList).map(JString.apply)
+    case JArray(items) => items.to(LazyList) ++ Shrink.shrink(items).map(JArray.apply)
+    case JObj(fields)  =>
+      fields.values.to(LazyList) ++
+        Shrink.shrink(fields.toVector).filter(_.nonEmpty).map(f => JObj(VectorMap.from(f)))
+    case _ => LazyList.empty
   }
-
-  /** Generate valid string content for quoting tests. */
-  val genStringContent: Gen[String] = Gen.oneOf(
-    Gen.alphaNumStr.suchThat(_.nonEmpty),
-    Gen.const(" "),
-    Gen.const("  spaces  "),
-    Gen.const("with,comma"),
-    Gen.const("with:colon"),
-    Gen.const("with\"quote"),
-    Gen.const("123"), // looks like number
-    Gen.const("true"), // looks like boolean
-    Gen.const("null"), // looks like null
-  )
 
   // ===== Properties =====
 
@@ -90,23 +144,33 @@ class PropertyTests extends ScalaCheckSuite {
     }
   }
 
-  property("decoded value can be re-encoded") {
-    forAll(genJsonValue(3)) {
-      json =>
-        val encoded = Toon.encode(json)
-        encoded match {
-        case Right(toon) =>
-          val decoded = Toon.decode(toon)
-          decoded match {
-          case Right(result) =>
-            // Re-encoding the decoded value should succeed
-            Toon.encode(result).isRight
-          case Left(err) =>
-            fail(s"Decode failed: ${err.message}\nFor TOON:\n$toon")
-          }
-        case Left(err) =>
-          fail(s"Encode failed: ${err.message}")
-        }
+  private def assertRoundTrip(json: JsonValue, delimiter: Delimiter): Unit = {
+    val toon = Toon.encode(json, EncodeOptions(delimiter = delimiter)).fold(throw _, identity)
+    assertEquals(Toon.decode(toon), Right(json), s"For TOON:\n$toon")
+  }
+
+  property("decode of encode is the original value") {
+    forAll(genJsonValue(3), Gen.oneOf(Delimiter.values))(assertRoundTrip)
+  }
+
+  // Large values rarely hold the one string that a rule is for, so each string is tested alone too
+  property("decode of encode is the original string in every position") {
+    forAll(genText, Gen.oneOf(Delimiter.values)) {
+      (text, delimiter) =>
+        val string = JString(text)
+        val row = JObj(VectorMap(text -> string))
+        val list = JArray(Vector(string, JArray(Vector.empty)))
+        List(string, row, JArray(Vector(string)), list, JArray(Vector(row, row)))
+          .foreach(assertRoundTrip(_, delimiter))
+    }
+  }
+
+  property("a lone surrogate in a key or a string is an encode error") {
+    forAll(genText, Gen.oneOf(loneSurrogates), genText) {
+      (before, surrogate, after) =>
+        val text = before + surrogate + after
+        assert(Toon.encode(JObj(VectorMap("text" -> JString(text)))).isLeft)
+        assert(Toon.encode(JObj(VectorMap(text -> JNull))).isLeft)
     }
   }
 
@@ -155,20 +219,6 @@ class PropertyTests extends ScalaCheckSuite {
         case Right(toon) =>
           val decoded = Toon.decode(toon)
           decoded.isRight
-        case Left(err) =>
-          fail(s"Encode failed: ${err.message}")
-        }
-    }
-  }
-
-  property("non-empty strings roundtrip") {
-    forAll(genStringContent) {
-      s =>
-        val json = JObj(VectorMap("text" -> JString(s)))
-        val encoded = Toon.encode(json)
-        encoded match {
-        case Right(toon) =>
-          Toon.decode(toon).isRight
         case Left(err) =>
           fail(s"Encode failed: ${err.message}")
         }
@@ -258,10 +308,10 @@ class PropertyTests extends ScalaCheckSuite {
 
   // ===== Configuration =====
 
-  // Increase test count for thorough testing
+  // A broken quoting rule can take several hundred cases to show
   override def scalaCheckTestParameters: Test.Parameters =
     super.scalaCheckTestParameters
-      .withMinSuccessfulTests(100) // 100 successful tests per property
+      .withMinSuccessfulTests(1000) // 1000 successful tests per property
       .withMaxDiscardRatio(20) // Allow more discards for filtered generators
 
 }
