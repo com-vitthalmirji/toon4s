@@ -163,7 +163,7 @@ The visitor pattern enables zero-overhead transformations:
 
 **Composable visitors**: Chain multiple visitors (`FilterKeysVisitor`, `JsonRepairVisitor`, `StringifyVisitor`) in a single pass with O(1) memory overhead.
 
-**Streaming guarantees**: Process millions of rows with constant memory using `foreachTabular` and `foreachArrays`, which iterate without building full ASTs.
+**Streaming guarantees**: Process millions of rows using `Streaming.events` (full document JSON event stream beyond tabular rows) as well as `foreachTabular` and `foreachArrays`, without building a full AST. As a JVM host behavior (rather than a rule of the TOON format), buffered state stays bounded by `nesting depth + largest active token or row`, plus in `Strictness.Strict` mode the key names seen so far on each currently open object frame to preserve uncapped duplicate-key validation without retaining object values (`Strictness.Lenient` retains no key set). `Streaming.events` reads lazily per line; if a late decode error occurs mid-stream, valid prefix events have already been emitted and iteration ends with a typed `Left(DecodeError)` (and CLI streaming `--decode` stops cleanly with non-zero exit after any already-flushed partial JSON prefix).
 
 ### Type-driven development
 

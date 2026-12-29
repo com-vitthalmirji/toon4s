@@ -62,8 +62,13 @@ class ExitCodeSpec extends FunSuite {
     assertEquals((json.exitCode, json.out), (1, ""))
     assert(json.err.startsWith("Invalid JSON input"), json.err)
 
+    val badHeader = cli(tempFile(".toon", "a[bad]: 1").toString)
+    assertEquals((badHeader.exitCode, badHeader.out), (1, ""))
+    assert(badHeader.err.nonEmpty)
+
+    // Streaming decode may write the already-parsed prefix before hitting a count mismatch
     val toon = cli(tempFile(".toon", "a[2]: 1").toString)
-    assertEquals((toon.exitCode, toon.out), (1, ""))
+    assertEquals(toon.exitCode, 1)
     assert(toon.err.nonEmpty)
   }
 

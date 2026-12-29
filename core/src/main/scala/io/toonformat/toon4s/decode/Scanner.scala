@@ -82,14 +82,14 @@ object Scanner {
         case (raw, index) => (raw, index + 1)
       }
       .filterNot { case (raw, _) => isComment(raw) }
-      .map { case (raw, lineNumber) => toLine(raw, lineNumber, indentSize, strict) }
+      .map { case (raw, lineNumber) => parseLine(raw, lineNumber, indentSize, strict) }
       .toVector
       .partitionMap(identity)
     ScanResult(lines, blanks)
   }
 
   /** Only spaces can come before the `#`. After a tab it is content (spec section 5.1). */
-  private def isComment(raw: String): Boolean =
+  private[decode] def isComment(raw: String): Boolean =
     raw.startsWith(C.CommentMarker, Token.skipSpaces(raw, 0))
 
   /**
@@ -98,7 +98,7 @@ object Scanner {
    * Strict mode allows only whole levels of spaces, even on a line without content. In lenient mode
    * a tab counts as one level, and spaces that do not fill a level are ignored.
    */
-  private def toLine(
+  private[decode] def parseLine(
       raw: String,
       lineNumber: Int,
       indentSize: Int,

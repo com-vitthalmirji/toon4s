@@ -438,7 +438,7 @@ flowchart TD
 | `io.toonformat.toon4s`                  | Core types: `Toon`, `JsonValue`, `EncodeOptions`, `DecodeOptions`, `Delimiter`. Typed entry points live in `ToonTyped`: `ToonTyped.encode[A: Encoder]`, `ToonTyped.decodeAs[A: Decoder]`. |
 | `io.toonformat.toon4s.encode.*`         | `Encoders`, primitive formatting helpers.                                                                                                                                                 |
 | `io.toonformat.toon4s.decode.*`         | `Decoders`, parser/validation utilities.                                                                                                                                                  |
-| `io.toonformat.toon4s.decode.Streaming` | Streaming visitors for tabular arrays (`foreachTabular`) and nested arrays (`foreachArrays`).                                                                                             |
+| `io.toonformat.toon4s.decode.Streaming` | Demand-driven streaming event iterator (`events` emitting `JsonEvent`) and array callbacks (`foreachTabular`, `foreachArrays`).                                                  |
 | `io.toonformat.toon4s.json.SimpleJson`  | Lightweight JSON AST + parser/stringifier used in tests/CLI.                                                                                                                              |
 | `io.toonformat.toon4s.cli.*`            | CLI wiring (`Main`, token estimator).                                                                                                                                                     |
 
