@@ -6,7 +6,7 @@ import java.nio.charset.StandardCharsets
 import scala.collection.immutable.VectorMap
 
 import io.toonformat.toon4s.JsonValue._
-import io.toonformat.toon4s.decode.{ImmutableDecoders, Streaming}
+import io.toonformat.toon4s.decode.Streaming
 import io.toonformat.toon4s.error.DecodeError
 import munit.ScalaCheckSuite
 import org.scalacheck.Gen
@@ -112,7 +112,6 @@ class KeyedTabularObjectsSpec extends ScalaCheckSuite {
           Toon.decodeFrom(new StringReader(encoded1), strictOpts),
           Right(expectedDoc),
         )
-        assertEquals(ImmutableDecoders.decode(encoded1, strictOpts), expectedDoc)
         true
     }
   }
@@ -129,7 +128,6 @@ class KeyedTabularObjectsSpec extends ScalaCheckSuite {
       )
     )
     assertEquals(decodeOk(rootInput), rootExpected)
-    assertEquals(ImmutableDecoders.decode(rootInput, strictOpts), rootExpected)
     assertEquals(Toon.encode(rootExpected).toOption.get, expectedLf(rootInput))
 
     val nestedInput =
@@ -156,7 +154,6 @@ class KeyedTabularObjectsSpec extends ScalaCheckSuite {
       )
     )
     assertEquals(decodeOk(nestedInput), nestedExpected)
-    assertEquals(ImmutableDecoders.decode(nestedInput, strictOpts), nestedExpected)
     assertEquals(Toon.encode(nestedExpected).toOption.get, expectedLf(nestedInput))
 
     val listItemInput =
@@ -187,7 +184,6 @@ class KeyedTabularObjectsSpec extends ScalaCheckSuite {
       )
     )
     assertEquals(decodeOk(listItemInput), listItemExpected)
-    assertEquals(ImmutableDecoders.decode(listItemInput, strictOpts), listItemExpected)
     assertEquals(Toon.encode(listItemExpected).toOption.get, expectedLf(listItemInput))
   }
 
@@ -237,7 +233,6 @@ class KeyedTabularObjectsSpec extends ScalaCheckSuite {
 
     val strictErr = assertDecodeFails(dupInput, strictOpts)
     assert(strictErr.isInstanceOf[DecodeError.Syntax])
-    val _ = intercept[DecodeError.Syntax](ImmutableDecoders.decode(dupInput, strictOpts))
 
     val lenientDecoded = decodeOk(
       """m[3:]{v}:
@@ -261,10 +256,6 @@ class KeyedTabularObjectsSpec extends ScalaCheckSuite {
       lenientDecoded.asInstanceOf[JObj].value("m").asInstanceOf[JObj].value.keys.toVector,
       Vector("a", "b"),
     )
-    assertEquals(
-      ImmutableDecoders.decode(dupInput, lenientOpts),
-      expectedLenient,
-    )
   }
 
   test("rejects wrong widths without allocating from huge declared counts") {
@@ -278,7 +269,6 @@ class KeyedTabularObjectsSpec extends ScalaCheckSuite {
     List(hugeWrongWidth, hugeEmptyCells).foreach { bad =>
       assert(assertDecodeFails(bad, strictOpts).isInstanceOf[DecodeError.Range])
       assert(assertDecodeFails(bad, lenientOpts).isInstanceOf[DecodeError.Range])
-      val _ = intercept[DecodeError.Range](ImmutableDecoders.decode(bad, lenientOpts))
     }
 
     val boundedLenient = DecodeOptions(strictness = Strictness.Lenient, maxArrayLength = Some(1))
@@ -287,7 +277,6 @@ class KeyedTabularObjectsSpec extends ScalaCheckSuite {
         |  a: 1
         |  b: 2""".stripMargin
     assert(assertDecodeFails(twoRows, boundedLenient).isInstanceOf[DecodeError.Range])
-    val _ = intercept[DecodeError.Range](ImmutableDecoders.decode(twoRows, boundedLenient))
   }
 
   test("rejects invalid keyed headers and non-colon entry lines") {
@@ -336,19 +325,15 @@ class KeyedTabularObjectsSpec extends ScalaCheckSuite {
       VectorMap("users" -> JObj(VectorMap("alice\t" -> JObj(VectorMap("age" -> JNumber(30))))))
     )
     assertEquals(decodeOk(unquotedTab, strictOpts), expectedTab)
-    assertEquals(ImmutableDecoders.decode(unquotedTab, strictOpts), expectedTab)
+    assertEquals(Toon.decodeFrom(new StringReader(unquotedTab), strictOpts), Right(expectedTab))
 
     val quotedTrailingTab = "users[1:]{age}:\n  \"alice\"\t: 30"
     assert(assertDecodeFails(quotedTrailingTab, strictOpts).isInstanceOf[DecodeError.Syntax])
-    val _ = intercept[DecodeError.Syntax](ImmutableDecoders.decode(quotedTrailingTab, strictOpts))
-  }
-
-  test("immutable decoder enforces declared row depth strictly and recovers in lenient mode") {
-    val overIndented = "users[1:]{age}:\n    alice: 30"
-    val _ = intercept[DecodeError.Syntax](ImmutableDecoders.decode(overIndented, strictOpts))
-    assertEquals(
-      ImmutableDecoders.decode(overIndented, lenientOpts),
-      JObj(VectorMap("users" -> JObj(VectorMap("alice" -> JObj(VectorMap("age" -> JNumber(30))))))),
+    assert(
+      Toon
+        .decodeFrom(new StringReader(quotedTrailingTab), strictOpts)
+        .left
+        .exists(_.isInstanceOf[DecodeError.Syntax])
     )
   }
 
@@ -389,12 +374,17 @@ class KeyedTabularObjectsSpec extends ScalaCheckSuite {
     List("[1:]{age}:\t\n  alice: 30", "[1]{age}:\t\n  30").foreach { bad =>
       List(strictOpts, lenientOpts).foreach { opts =>
         assert(assertDecodeFails(bad, opts).isInstanceOf[DecodeError.InvalidHeader])
-        val _ = intercept[DecodeError.InvalidHeader](ImmutableDecoders.decode(bad, opts))
+        assert(
+          Toon
+            .decodeFrom(new StringReader(bad), opts)
+            .left
+            .exists(_.isInstanceOf[DecodeError.InvalidHeader])
+        )
       }
     }
   }
 
-  test("rejects trailing content after root keyless and keyed tables in both decoders") {
+  test("rejects trailing content after root keyless and keyed tables") {
     val keylessTrailing =
       """[1]{age}:
         |  30
@@ -407,7 +397,12 @@ class KeyedTabularObjectsSpec extends ScalaCheckSuite {
     List(keylessTrailing, keyedTrailing).foreach { bad =>
       List(strictOpts, lenientOpts).foreach { opts =>
         assert(assertDecodeFails(bad, opts).isInstanceOf[DecodeError.Syntax])
-        val _ = intercept[DecodeError.Syntax](ImmutableDecoders.decode(bad, opts))
+        assert(
+          Toon
+            .decodeFrom(new StringReader(bad), opts)
+            .left
+            .exists(_.isInstanceOf[DecodeError.Syntax])
+        )
       }
     }
   }
