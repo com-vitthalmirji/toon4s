@@ -323,6 +323,24 @@ final class StreamLineWriter(indentSize: Int, out: Writer) extends StreamingEnco
     }
   }
 
+  def pushKeyedEntryRow(
+      depth: Int,
+      entryKey: String,
+      values: Vector[JsonValue],
+      delim: Delimiter,
+  ): Unit = {
+    if (!first) out.write('\n') else first = false
+    pad(depth)
+    out.write(Primitives.encodeKey(entryKey))
+    out.write(": ")
+    var i = 0
+    while (i < values.length) {
+      if (i > 0) out.write(delim.char)
+      Primitives.writePrimitive(values(i), delim, out)
+      i += 1
+    }
+  }
+
   def pushListItemDelimitedPrimitives(
       depth: Int,
       header: String,

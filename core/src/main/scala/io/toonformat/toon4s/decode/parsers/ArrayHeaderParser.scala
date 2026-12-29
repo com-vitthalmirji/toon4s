@@ -113,27 +113,35 @@ object ArrayHeaderParser {
       val close = content.indexOf(C.CloseBracket.toInt, open)
       if (close < 0) malformed("The bracket segment is not closed")
       val segment = content.substring(open + 1, close)
-      if (StringLiteralParser.findUnquotedChar(segment, C.Colon) >= 0)
-        malformed(s"Invalid array length: $segment")
+      val hasKeyedColon = segment.indexOf(C.Colon.toInt) >= 0
 
-      // The colon that makes this a header is not in the brackets, so something follows them
-      (readBracketSegment(segment, defaultDelim), content.charAt(close + 1)) match {
-      case (Left(_), _) if !isStrict                           => None
-      case (Left(message), _)                                  => malformed(message)
-      case (Right((length, delimiter)), C.Colon | C.OpenBrace) =>
-        val key = parseHeaderKey(content.substring(0, open))
-        val (fieldTree, hasExplicitFields, colon) =
-          parseFieldList(content, close + 1, delimiter, isStrict)
-        val inline = Some(Token.trim(content.substring(colon + 1))).filter(_.nonEmpty)
-        if (hasExplicitFields && inline.nonEmpty)
-          malformed("A header with a field list cannot have values on the same line")
-        val info = ArrayHeaderInfo(key, length, delimiter, TabularLayout.leafNames(fieldTree))
-        Some(ParsedTabularHeader(info, fieldTree, hasExplicitFields) -> inline)
-      case (_, C.Space | C.Tab) =>
-        malformed("Whitespace after the bracket segment is not allowed")
-      case _ if isStrict =>
-        malformed("Content between bracket segment and colon is not allowed in strict mode")
-      case _ => None
+      // The colon that makes this a header is outside the brackets unless it's a [N:] keyed marker
+      readBracketSegment(segment, defaultDelim) match {
+      case Left(message) if isStrict || hasKeyedColon => malformed(message)
+      case Left(_)                                    => None
+      case Right((length, delimiter, isKeyed))        =>
+        if (close + 1 >= content.length)
+          malformed("Expected a colon or field list after the bracket segment")
+        else
+          content.charAt(close + 1) match {
+          case C.Colon | C.OpenBrace =>
+            val key = parseHeaderKey(content.substring(0, open))
+            val (fieldTree, hasExplicitFields, colon) =
+              parseFieldList(content, close + 1, delimiter, isStrict)
+            if (isKeyed && !hasExplicitFields)
+              malformed("A keyed tabular header must specify a field list")
+            val rawAfterColon = content.substring(colon + 1)
+            if (hasExplicitFields && rawAfterColon.exists(_ != C.Space))
+              malformed("A header with a field list cannot have values on the same line")
+            val inline = Some(Token.trim(rawAfterColon)).filter(_.nonEmpty)
+            val info = ArrayHeaderInfo(key, length, delimiter, TabularLayout.leafNames(fieldTree))
+            Some(ParsedTabularHeader(info, fieldTree, hasExplicitFields, isKeyed) -> inline)
+          case C.Space | C.Tab =>
+            malformed("Whitespace after the bracket segment is not allowed")
+          case _ if isStrict || isKeyed =>
+            malformed("Content between bracket segment and colon is not allowed in strict mode")
+          case _ => None
+          }
       }
     }
   }
@@ -317,24 +325,29 @@ object ArrayHeaderParser {
       defaultDelim: Delimiter,
       isStrict: Boolean = false,
   ): (Int, Delimiter) =
-    readBracketSegment(seg, defaultDelim).fold(malformed, identity)
+    readBracketSegment(seg, defaultDelim)
+      .map { case (len, delim, _) => (len, delim) }
+      .fold(malformed, identity)
 
   private def readBracketSegment(
       seg: String,
       defaultDelim: Delimiter,
-  ): Either[String, (Int, Delimiter)] = {
-    val (digits, delimiter) = seg.lastOption match {
+  ): Either[String, (Int, Delimiter, Boolean)] = {
+    val (beforeDelim, delimiter) = seg.lastOption match {
     case Some(C.Tab)  => (seg.init, Delimiter.Tab)
     case Some(C.Pipe) => (seg.init, Delimiter.Pipe)
     case _            => (seg, defaultDelim)
     }
+    val (digits, isKeyed) =
+      if (beforeDelim.endsWith(":")) (beforeDelim.init, true)
+      else (beforeDelim, false)
     if (seg.startsWith("#"))
       Left("[#N] length-marker syntax was removed in spec v2.0 and is not valid")
     else if (digits.isEmpty || !digits.forall(isAsciiDigit)) Left(s"Invalid array length: $seg")
     else if (digits.length > 1 && digits.startsWith("0"))
       Left(s"Array length with leading zeros is not allowed: [$seg]")
     // A length over the Int range is more than the decoder can hold, so the count cannot match
-    else Right((digits.toIntOption.getOrElse(Int.MaxValue), delimiter))
+    else Right((digits.toIntOption.getOrElse(Int.MaxValue), delimiter, isKeyed))
   }
 
   // Not Character.isDigit, which also accepts the digits of other scripts

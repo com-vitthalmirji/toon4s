@@ -116,11 +116,12 @@ object DelimitedValuesParser {
   /** Parse a single tabular token to a primitive JsonValue, rejecting arrays and objects. */
   def mapTokenToPrimitive(token: String): JsonValue =
     PrimitiveParser.parsePrimitiveToken(token) match {
-    case s: JsonValue.JString => s
-    case n: JsonValue.JNumber => n
-    case b: JsonValue.JBool   => b
-    case JsonValue.JNull      => JsonValue.JNull
-    case other                =>
+    case s: JsonValue.JString                                   => s
+    case n: JsonValue.JNumber                                   => n
+    case b: JsonValue.JBool                                     => b
+    case JsonValue.JNull                                        => JsonValue.JNull
+    case JsonValue.JArray(v) if v.isEmpty && token.trim == "[]" => JsonValue.JString("[]")
+    case other                                                  =>
       throw DecodeError.Syntax(
         s"Tabular rows must contain primitive values, but found: $other"
       )

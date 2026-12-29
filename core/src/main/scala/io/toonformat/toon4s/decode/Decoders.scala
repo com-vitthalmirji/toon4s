@@ -194,7 +194,9 @@ object Decoders {
     validateDeclaredLength(info.length, options)
     try
       inlineValues match {
-      case Some(values)                     => decodeInlineArray(info, values, options)
+      case Some(values)           => decodeInlineArray(info, values, options)
+      case None if parsed.isKeyed =>
+        JObj(decodeKeyedTable(parsed, Scope.open(cursor, depth + 1, options), cursor, options))
       case None if parsed.hasExplicitFields =>
         JArray(decodeTable(parsed, Scope.open(cursor, depth + 1, options), cursor, options))
       case None =>
@@ -332,6 +334,48 @@ object Decoders {
       }
 
     loop(Vector.empty)
+  }
+
+  private def decodeKeyedTable(
+      header: ParsedTabularHeader,
+      scope: Scope,
+      cursor: LineCursor,
+      options: DecodeOptions,
+  ): VectorMap[String, JsonValue] = {
+    val encodeFieldKey: (String, Boolean) => String =
+      (name, quoted) => InternalKeyEncoding.encode(name, quoted, options.expandPaths)
+
+    @tailrec
+    def loop(entries: VectorMap[String, JsonValue], count: Int): VectorMap[String, JsonValue] =
+      scope.nextLine(cursor) match {
+      case Some(line) =>
+        Validation.validateNextItem(count, header.info.length, "keyed entry rows", options)
+        if (count > 0)
+          cursor.current.filter(_.lineNumber + 1 < line.lineNumber).foreach { previous =>
+            Validation.validateNoBlankLinesInRange(
+              previous.lineNumber,
+              line.lineNumber,
+              cursor.getBlankLines,
+              "keyed tabular object",
+            )(options.strictness)
+          }
+        cursor.advance()
+        val (entryKey, cells) = TabularRows.parseEntryRow(line, header)
+        val storedEntryKey =
+          InternalKeyEncoding.encode(entryKey, quoted = true, options.expandPaths)
+        if (options.strictness == Strictness.Strict && entries.contains(storedEntryKey))
+          Scope.reject(line, s"Duplicate entry key '$entryKey' in keyed tabular object")
+        val primitives = cells.map(mapTokenToPrimitive)
+        val entryObj = TabularLayout.materializeRow(primitives, header.fields, encodeFieldKey)
+        loop(entries.updated(storedEntryKey, entryObj), count + 1)
+      case None =>
+        Validation.assertExpectedCount(count, header.info.length, "keyed entry rows")(
+          options.strictness
+        )
+        entries
+      }
+
+    loop(VectorMap.empty, 0)
   }
 
 }
