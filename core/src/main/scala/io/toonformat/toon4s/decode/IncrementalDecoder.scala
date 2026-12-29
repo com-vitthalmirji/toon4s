@@ -9,7 +9,7 @@ import Parser._
 import Validation._
 import io.toonformat.toon4s.{Constants => C, JsonValue}
 import io.toonformat.toon4s.JsonValue._
-import io.toonformat.toon4s.decode.parsers.{ArrayHeaderInfo, DelimitedValuesParser}
+import io.toonformat.toon4s.decode.parsers.{ArrayHeaderInfo, DelimitedValuesParser, Token}
 import io.toonformat.toon4s.decode.validation.ValidationPolicy
 import io.toonformat.toon4s.error.DecodeError
 import io.toonformat.toon4s.internal.{ParsedTabularHeader, TabularField}
@@ -45,6 +45,7 @@ private[decode] object IncrementalDecoder {
 
   final private case class ListFrame(
       header: ArrayHeaderInfo,
+      headerLine: ParsedLine,
       scope: Scope,
       count: Int,
       firstItemLine: Option[Int],
@@ -53,6 +54,7 @@ private[decode] object IncrementalDecoder {
 
   final private case class TableFrame(
       header: ParsedTabularHeader,
+      headerLine: ParsedLine,
       scope: Scope,
       count: Int,
       prevRowLine: Option[Int],
@@ -77,7 +79,11 @@ private[decode] object IncrementalDecoder {
 
   final private case class Pending(event: JsonEvent, after: Phase) extends Phase
 
-  final private case class OpenArray(header: Header, depth: Int) extends Phase
+  final private case class OpenArray(
+      header: Header,
+      depth: Int,
+      headerLine: ParsedLine,
+  ) extends Phase
 
   final private case class OpenNestedObject(depth: Int) extends Phase
 
@@ -137,7 +143,7 @@ private[decode] object IncrementalDecoder {
         stack: List[BuildFrame],
         root: Option[JsonValue],
     ): JsonValue =
-      step(state, lines, options, retainKeyQuoting = true) match {
+      stepCheckingTruncation(state, lines, options, retainKeyQuoting = true) match {
       case Step.Finished =>
         root.getOrElse(JObj(VectorMap.empty))
       case Step.Emit(event, nextState) =>
@@ -221,7 +227,7 @@ private[decode] object IncrementalDecoder {
 
     private def pullNext(): Unit =
       try
-        step(state, lines, options, retainKeyQuoting) match {
+        stepCheckingTruncation(state, lines, options, retainKeyQuoting) match {
         case Step.Finished =>
           completed = true
         case Step.Emit(event, nextState) =>
@@ -229,12 +235,56 @@ private[decode] object IncrementalDecoder {
           prefetched = Some(Right(event))
         }
       catch {
+        case c: CountError =>
+          prefetched = Some(Left(c.error))
         case err: DecodeError =>
           prefetched = Some(Left(err))
         case NonFatal(other) =>
           prefetched = Some(Left(DecodeError.Unexpected(other.getMessage)))
       }
 
+  }
+
+  private def stepCheckingTruncation(
+      state: State,
+      lines: LineSource,
+      options: DecodeOptions,
+      retainKeyQuoting: Boolean,
+  ): Step =
+    try step(state, lines, options, retainKeyQuoting)
+    catch {
+      case e: CountError if lines.peek.isEmpty =>
+        outermostShortList(state) match {
+        case Some(lst) =>
+          throw CountError(
+            lst.header.length,
+            lst.count - 1,
+            e.error,
+            Some(Scope.location(lst.headerLine)),
+          )
+        case None => throw e
+        }
+      case e: DecodeError if lines.peek.isEmpty =>
+        outermostShortList(state) match {
+        case Some(lst) =>
+          throw CountError(
+            lst.header.length,
+            lst.count - 1,
+            e,
+            Some(Scope.location(lst.headerLine)),
+          )
+        case None => throw e
+        }
+    }
+
+  private def outermostShortList(state: State): Option[ListFrame] = {
+    val enclosing = state.phase match {
+    case DispatchFrame => state.frames.drop(1)
+    case _             => state.frames
+    }
+    enclosing.reverseIterator.collectFirst {
+      case lst: ListFrame if lst.count < lst.header.length => lst
+    }
   }
 
   @tailrec
@@ -250,8 +300,8 @@ private[decode] object IncrementalDecoder {
   case Pending(event, after) =>
     Step.Emit(event, State(after, state.frames))
 
-  case OpenArray(header, depth) =>
-    val (arrFrame, nextPhase) = buildArrayFrame(header, lines, depth, options)
+  case OpenArray(header, depth, headerLine) =>
+    val (arrFrame, nextPhase) = buildArrayFrame(header, headerLine, lines, depth, options)
     Step.Emit(JsonEvent.StartArray, State(nextPhase, arrFrame :: state.frames))
 
   case OpenNestedObject(depth) =>
@@ -276,11 +326,11 @@ private[decode] object IncrementalDecoder {
     case Some(first) if first.depth > 0 =>
       Scope.reject(first, "The first line must not be indented")
     case Some(first) =>
-      val content = first.content.trim
+      val content = first.content
       parseHeader(content, options) match {
       case Some(header) if header._1.info.key.isEmpty =>
         lines.advance()
-        val (arrFrame, nextPhase) = buildArrayFrame(header, lines, depth = 0, options)
+        val (arrFrame, nextPhase) = buildArrayFrame(header, first, lines, depth = 0, options)
         Step.Emit(JsonEvent.StartArray, State(nextPhase, arrFrame :: RootCheckFrame :: Nil))
       case None if content == "[]" =>
         lines.advance()
@@ -383,16 +433,26 @@ private[decode] object IncrementalDecoder {
         )
       }
 
-    case (tbl @ TableFrame(header, scope, count, prevRowLine)) :: rest =>
+    case (tbl @ TableFrame(header, headerLine, scope, count, prevRowLine)) :: rest =>
       scope.nextLine(lines) match {
       case Some(line) if TabularRows.isRow(line.content, header.info.delimiter) =>
-        validateNextItem(count, header.info.length, "tabular rows", options)
+        try validateNextItem(count, header.info.length, "tabular rows", options)
+        catch {
+          case e: CountError if e.header.isEmpty =>
+            val extra = if (e.actual > e.declared) safeExtraRows(lines) else 0
+            throw e.copy(actual = e.actual + extra, header = Some(Scope.location(headerLine)))
+        }
         if (prevRowLine.isDefined && lines.hasBlankBeforePeek)
           ValidationPolicy
             .fromStrictness(options.strictness)
             .validateNoBlankLines(hasBlankLines = true, "tabular array")
         val updatedRest = consumeAndTrackBlank(lines, rest)
-        val rawCells = TabularRows.cells(line, header.info)
+        val rawCells =
+          try TabularRows.cells(line, header.info)
+          catch {
+            case e: DecodeError if lines.peek.isEmpty && count + 1 < header.info.length =>
+              throw CountError(header.info.length, count, e, Some(Scope.location(headerLine)))
+          }
         val primitives = DelimitedValuesParser.mapRowValuesToPrimitives(rawCells)
         val nextTable = tbl.copy(count = count + 1, prevRowLine = Some(line.lineNumber))
         val rowOps = header.fields.iterator.map(RowField(_)).toList
@@ -401,14 +461,23 @@ private[decode] object IncrementalDecoder {
       case Some(line) =>
         Scope.reject(line, "Expected a tabular row")
       case None =>
-        assertExpectedCount(count, header.info.length, "tabular rows")(options.strictness)
+        try assertExpectedCount(count, header.info.length, "tabular rows")(options.strictness)
+        catch {
+          case e: CountError if e.header.isEmpty =>
+            throw e.copy(header = Some(Scope.location(headerLine)))
+        }
         Step.Emit(JsonEvent.EndArray, State(DispatchFrame, rest))
       }
 
-    case (lst @ ListFrame(header, scope, count, firstLine, sawBlank)) :: rest =>
+    case (lst @ ListFrame(header, headerLine, scope, count, firstLine, sawBlank)) :: rest =>
       scope.nextLine(lines) match {
       case Some(line) if isListItem(line.content) =>
-        validateNextItem(count, header.length, "list array items", options)
+        try validateNextItem(count, header.length, "list array items", options)
+        catch {
+          case e: CountError if e.header.isEmpty =>
+            val extra = if (e.actual > e.declared) safeExtraRows(lines) else 0
+            throw e.copy(actual = e.actual + extra, header = Some(Scope.location(headerLine)))
+        }
         val blankHere = firstLine.isDefined && lines.hasBlankBeforePeek
         val updatedRest = consumeAndTrackBlank(lines, rest)
         val updatedList = lst.copy(
@@ -417,7 +486,7 @@ private[decode] object IncrementalDecoder {
           sawBlankInside = sawBlank || blankHere,
         )
         validateDepth(scope.depth, options)
-        val content = line.content.substring(C.ListItemMarker.length).trim
+        val content = Token.trim(line.content.substring(C.ListItemMarker.length))
         if (content.isEmpty) {
           Step.Emit(
             JsonEvent.StartObject,
@@ -428,7 +497,8 @@ private[decode] object IncrementalDecoder {
           case Some(innerHeader) if innerHeader._1.info.key.isEmpty =>
             if (innerHeader._1.hasExplicitFields)
               Scope.reject(line, "A table in a list needs a key")
-            val (arrFrame, nextPhase) = buildArrayFrame(innerHeader, lines, scope.depth, options)
+            val (arrFrame, nextPhase) =
+              buildArrayFrame(innerHeader, line, lines, scope.depth, options)
             Step.Emit(
               JsonEvent.StartArray,
               State(nextPhase, arrFrame :: updatedList :: updatedRest),
@@ -461,7 +531,11 @@ private[decode] object IncrementalDecoder {
       case Some(line) =>
         Scope.reject(line, "Expected a list item")
       case None =>
-        assertExpectedCount(count, header.length, "list array items")(options.strictness)
+        try assertExpectedCount(count, header.length, "list array items")(options.strictness)
+        catch {
+          case e: CountError if e.header.isEmpty =>
+            throw e.copy(header = Some(Scope.location(headerLine)))
+        }
         if (sawBlank)
           ValidationPolicy
             .fromStrictness(options.strictness)
@@ -485,10 +559,10 @@ private[decode] object IncrementalDecoder {
     case Some(header) =>
       val key =
         header._1.info.key.getOrElse(Scope.reject(line, "An array in an object needs a key"))
-      (key, OpenArray(header, depth))
+      (key, OpenArray(header, depth, line))
     case None =>
       val (key, valueStart) = parseKeyToken(content, 0)
-      val token = content.substring(valueStart).trim
+      val token = Token.trim(content.substring(valueStart))
       if (token == "[]") {
         (key, Pending(JsonEvent.StartArray, Pending(JsonEvent.EndArray, DispatchFrame)))
       } else if (token.nonEmpty) {
@@ -511,6 +585,7 @@ private[decode] object IncrementalDecoder {
 
   private def buildArrayFrame(
       header: Header,
+      headerLine: ParsedLine,
       lines: LineSource,
       depth: Int,
       options: DecodeOptions,
@@ -522,17 +597,41 @@ private[decode] object IncrementalDecoder {
     case Some(values) =>
       val raw = DelimitedValuesParser
         .parseDelimitedValues(values, info.delimiter, options.maxArrayLength)
-      assertExpectedCount(raw.length, info.length, "inline array items")(options.strictness)
+      try assertExpectedCount(raw.length, info.length, "inline array items")(options.strictness)
+      catch {
+        case e: CountError if e.header.isEmpty =>
+          throw e.copy(header = Some(Scope.location(headerLine)))
+      }
       val primitives = DelimitedValuesParser.mapRowValuesToPrimitives(raw)
       (InlineArrayFrame(primitives, 0), DispatchFrame)
     case None if parsed.hasExplicitFields =>
       val scope = Scope.open(lines, depth + 1, options)
-      (TableFrame(parsed, scope, 0, None), DispatchFrame)
+      (TableFrame(parsed, headerLine, scope, 0, None), DispatchFrame)
     case None =>
       val scope = Scope.open(lines, depth + 1, options)
-      (ListFrame(info, scope, 0, None, sawBlankInside = false), DispatchFrame)
+      (ListFrame(info, headerLine, scope, 0, None, sawBlankInside = false), DispatchFrame)
     }
   }
+
+  private def safeExtraRows(lines: LineSource): Int =
+    try {
+      @tailrec
+      def loop(depth: Int, rows: Int): Int = lines.peek match {
+      case Some(line) if line.depth >= depth =>
+        lines.advance()
+        loop(depth, if (line.depth == depth) rows + 1 else rows)
+      case _ => rows
+      }
+
+      lines.peek match {
+      case Some(firstExtra) =>
+        lines.advance()
+        loop(firstExtra.depth, 0)
+      case None => 0
+      }
+    } catch {
+      case _: DecodeError => 0
+    }
 
   private def consumeAndTrackBlank(lines: LineSource, frames: List[Frame]): List[Frame] = {
     val sawBlank = lines.hasBlankBeforePeek
@@ -540,8 +639,8 @@ private[decode] object IncrementalDecoder {
     if (!sawBlank) frames
     else
       frames.map {
-        case lst @ ListFrame(_, _, _, Some(_), false) => lst.copy(sawBlankInside = true)
-        case other                                    => other
+        case lst @ ListFrame(_, _, _, _, Some(_), false) => lst.copy(sawBlankInside = true)
+        case other                                       => other
       }
   }
 

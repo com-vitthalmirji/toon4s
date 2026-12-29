@@ -496,6 +496,42 @@ class StreamingEventsSpec extends ScalaCheckSuite {
     }
   }
 
+  test("Streaming.events skips comments while preserving physical line numbers and row counts") {
+    val commentedTable =
+      """# header comment
+        |users[2]{id,name}:
+        |  # row 1 comment
+        |  1,Ada
+        |  # row 2 comment
+        |  2,Bob""".stripMargin
+    val expected = Toon.decode(commentedTable)
+    assertEquals(reconstruct(Streaming.events(new StringReader(commentedTable))), expected)
+    assertEquals(
+      expected,
+      Right(
+        JObj(
+          VectorMap(
+            "users" -> JArray(
+              Vector(
+                JObj(VectorMap("id" -> JNumber(1), "name" -> JString("Ada"))),
+                JObj(VectorMap("id" -> JNumber(2), "name" -> JString("Bob"))),
+              )
+            )
+          )
+        )
+      ),
+    )
+
+    val errAfterComment = "a: 1\n# skipped line 2\n  bad: 3"
+    val err = reconstruct(Streaming.events(new StringReader(errAfterComment)))
+    err match {
+    case Left(e: DecodeError.Syntax) =>
+      assertEquals(e.location.map(_.line), Some(3))
+    case other =>
+      fail(s"Expected Syntax error at physical line 3, got $other")
+    }
+  }
+
 }
 
 private[toon4s] object StreamingEventsSpec {

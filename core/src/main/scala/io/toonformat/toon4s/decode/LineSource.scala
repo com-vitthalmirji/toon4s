@@ -192,13 +192,16 @@ private[decode] object LineSource {
       eof = true
     case Some(raw) =>
       lineNumber += 1
-      Scanner.parseLine(raw, lineNumber, indentSize, strict) match {
-      case Left(_) =>
-        if (currentLine.isDefined) blankBetween = true
-        pullNextNonBlank()
-      case Right(parsed) =>
-        peekedLine = Some(parsed)
-      }
+      val normalized = if (lineNumber == 1) raw.stripPrefix(Constants.ByteOrderMark) else raw
+      if (Scanner.isComment(normalized)) pullNextNonBlank()
+      else
+        Scanner.parseLine(normalized, lineNumber, indentSize, strict) match {
+        case Left(_) =>
+          if (currentLine.isDefined) blankBetween = true
+          pullNextNonBlank()
+        case Right(parsed) =>
+          peekedLine = Some(parsed)
+        }
     }
 
   }
