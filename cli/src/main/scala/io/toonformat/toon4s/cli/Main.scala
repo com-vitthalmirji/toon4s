@@ -29,6 +29,7 @@ object Main {
       flattenDepth: Int = Int.MaxValue,
       expandPaths: String = "off",
       stats: Boolean = false,
+      jsonLines: Boolean = false,
       optimize: Boolean = false,
       tokenizer: String = "cl100k",
   )
@@ -49,7 +50,10 @@ object Main {
     val succeeded = command match {
     case Convert(config) =>
       val result = run(config)
-      result.left.foreach(err => System.err.println(err))
+      result.left.foreach { err =>
+        if (config.jsonLines) JsonLine.printError(err)
+        System.err.println(err)
+      }
       result.isRight
     case ShowInfo         => true
     case InvalidArguments => false
@@ -88,21 +92,17 @@ object Main {
   private def emitWithStats(
       inputText: String,
       outputText: String,
-      output: Option[Path],
-      stats: Boolean,
-      tokenizer: String,
+      config: Config,
   ): Either[String, Unit] = {
-    val write = () => writeOutput(outputText, output)
-    if (!stats) write()
-    else {
-      val name = token.TokenEstimator.canonicalName(tokenizer)
-      val in = token.TokenEstimator.estimateTokens(inputText, tokenizer)
-      val out = token.TokenEstimator.estimateTokens(outputText, tokenizer)
-      val pct = if (in > 0) Math.round((1.0 - out.toDouble / in) * 100).toInt else 0
-      System.err.println(
-        s"[stats] tokenizer=$name input=$in output=$out delta=${out - in} savings=$pct%"
-      )
-      write()
+    def stats = Stats.measure(inputText, outputText, config.tokenizer)
+    if (config.jsonLines) {
+      val counted = stats
+      // The object says that the conversion worked, so a file has to be there first.
+      if (config.output.isEmpty) Right(JsonLine.printResult(counted, Some(outputText)))
+      else writeOutput(outputText, config.output).map(_ => JsonLine.printResult(counted, None))
+    } else {
+      if (config.stats) System.err.println(stats.line)
+      writeOutput(outputText, config.output)
     }
   }
 
@@ -137,7 +137,7 @@ object Main {
       )
       opt <- if (config.optimize) optimize(scalaValue, base, config.tokenizer) else Right(base)
       encoded <- Toon.encode(scalaValue, opt).left.map(_.getMessage)
-      _ <- emitWithStats(jsonInput, encoded, config.output, config.stats, config.tokenizer)
+      _ <- emitWithStats(jsonInput, encoded, config)
     } yield ()
   }
 
@@ -152,7 +152,7 @@ object Main {
       // getMessage, not message: a decode error adds its line, column and snippet there
       json <- Toon.decode(toonInput, options).left.map(_.getMessage)
       rendered = SimpleJson.stringify(json)
-      _ <- emitWithStats(toonInput, rendered, config.output, config.stats, config.tokenizer)
+      _ <- emitWithStats(toonInput, rendered, config)
     } yield ()
   }
 
@@ -258,6 +258,12 @@ object Main {
       opt[Unit]("stats")
         .action((_, c) => c.copy(stats = true))
         .text("Print GPT token counts for input/output to stderr."),
+      opt[Unit]("json-lines")
+        .action((_, c) => c.copy(jsonLines = true, stats = true))
+        .text(
+          "Print one JSON object to stdout instead, with the --stats fields and, without -o, " +
+            "the converted text. A failure is an object with an error field."
+        ),
       opt[String]("tokenizer")
         .valueName("cl100k|o200k|p50k|r50k")
         .validate(name =>

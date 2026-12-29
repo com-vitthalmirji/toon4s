@@ -223,11 +223,23 @@ Available flags:
 | `--strictness <strict\|lenient>`          | Strict enforces spec errors; lenient recovers from wrong counts, repeated keys, uneven indentation, blank lines and skipped levels. |
 | `--optimize`                              | Auto-pick delimiter and folding for token savings (implies `--stats`).        |
 | `--stats`                                 | Print input/output token counts and savings to stderr.                        |
+| `--json-lines`                            | Print one JSON object to stdout, for programs (implies `--stats`).            |
 | `--tokenizer <cl100k\|o200k\|p50k\|r50k>` | Select tokenizer for `--stats` (default `cl100k`).                            |
 | `-o, --output <file>`                     | Target file (stdout when omitted).                                            |
 | `--version`                               | Print the version and exit.                                                   |
 
 Use `--stats` to measure token impact. Choose a tokenizer with `--tokenizer` (e.g., `o200k`).
+
+For a script, use `--json-lines`. It prints the same numbers as one JSON object on one line of stdout:
+
+```bash
+toon4s-cli data.json --json-lines -o data.toon
+# {"tokenizer":"CL100K_BASE","input":29,"output":25,"delta":-4,"savings":14}
+```
+
+- Without `-o`, the object also has the converted text, in `text`.
+- An empty input has no `savings`, because there is nothing to compare with.
+- If the conversion fails, the object has only an `error`. The message is on stderr too, and the exit code is 1.
 
 ---
 
