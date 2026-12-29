@@ -95,6 +95,13 @@ class MainSpec extends FunSuite {
     assertEquals(parse("--optimize", "in.json").map(c => (c.optimize, c.stats)), Some((true, true)))
   }
 
+  test("--json-lines also turns on --stats") {
+    assertEquals(
+      parse("--json-lines", "in.json").map(c => (c.jsonLines, c.stats)),
+      Some((true, true)),
+    )
+  }
+
   test("invalid argument lists are rejected") {
     List(
       Seq("--encode"), // no input

@@ -253,12 +253,15 @@ jobs:
             ]
           }
           JSON
-          $BIN --encode /tmp/budget.json --stats --tokenizer o200k -o /tmp/out.toon 2> /tmp/stats.txt
-          cat /tmp/stats.txt
-          PCT=$(awk -F'savings=' '/savings/ {split($2,a,"%"); print a[1]}' /tmp/stats.txt | tail -1)
+          $BIN --encode /tmp/budget.json --json-lines --tokenizer o200k -o /tmp/out.toon > /tmp/stats.json
+          cat /tmp/stats.json
+          if ! PCT=$(jq -e .savings /tmp/stats.json); then
+            echo "The CLI reported no savings field" >&2
+            exit 1
+          fi
           echo "savings=$PCT%"
           THRESHOLD=${{ env.BUDGET_MIN_SAVINGS || '20' }}
-          if [ "${PCT:-0}" -lt "$THRESHOLD" ]; then
+          if [ "$PCT" -lt "$THRESHOLD" ]; then
             echo "Savings below threshold $THRESHOLD%" >&2
             exit 1
           fi
