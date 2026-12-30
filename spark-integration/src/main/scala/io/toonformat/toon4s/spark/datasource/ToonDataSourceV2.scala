@@ -417,9 +417,7 @@ final private[datasource] class ToonBatchWrite(
       }
     }.toEither
 
-    val cleanupResult = Try {
-      fs.delete(tempPath, true)
-    }.toEither
+    val cleanupResult = cleanStaging(fs, tempPath)
 
     cleanupResult.left.foreach { cleanupError =>
       moveResult.left.foreach(_.addSuppressed(cleanupError))
@@ -432,8 +430,17 @@ final private[datasource] class ToonBatchWrite(
   override def abort(messages: Array[WriterCommitMessage]): Unit = {
     val tempPath = new Path(new Path(outputPath, "_temporary"), queryId)
     val fs = tempPath.getFileSystem(conf)
-    Try(fs.delete(tempPath, true)).failed.foreach(ToonDataSourceV2.raiseThrowable[Unit])
+    cleanStaging(fs, tempPath).left.foreach(ToonDataSourceV2.raiseThrowable[Unit])
   }
+
+  private def cleanStaging(fs: FileSystem, tempPath: Path): Either[Throwable, Unit] =
+    Try {
+      if (fs.exists(tempPath) && !fs.delete(tempPath, true) && fs.exists(tempPath)) {
+        ToonDataSourceV2.raise[Unit](
+          ToonDataSourceV2.CommitFailure(s"Failed to clean up staging directory $tempPath")
+        )
+      }
+    }.toEither
 
   @tailrec
   private def applyMoves(
@@ -445,6 +452,7 @@ final private[datasource] class ToonBatchWrite(
     case Nil =>
       Right(())
     case move :: tail =>
+      val preExisting = Try(fs.exists(move.to)).toOption
       val renamed = Try(fs.rename(move.from, move.to)).toEither.flatMap {
         case true  => Right(())
         case false =>
@@ -455,24 +463,58 @@ final private[datasource] class ToonBatchWrite(
           )
       }
       renamed match {
-      case Right(())  => applyMoves(fs, tail, moved :+ move.to)
-      case Left(fail) => Left(fail -> moved)
+      case Right(()) =>
+        applyMoves(fs, tail, moved :+ move.to)
+      case Left(ex) =>
+        val primary = wrapRenameFailure(move, preExisting, ex)
+        // Only delete the failed rename's destination automatically when we verified it did not
+        // exist beforehand; otherwise leave it untouched and rely on the error message to report
+        // it.
+        val toRollback = if (preExisting.contains(false)) moved :+ move.to else moved
+        Left(primary -> toRollback)
       }
     }
 
-  // Delete only the unique destinations already renamed by this commit so unrelated files and
-  // earlier appends remain intact; attach any delete failure without hiding the primary rename
-  // error.
+  private def wrapRenameFailure(
+      move: StagedMove,
+      preExisting: Option[Boolean],
+      cause: Throwable,
+  ): Throwable = {
+    val base = s"Failed to rename ${move.from} to ${move.to}"
+    if (preExisting.contains(false)) {
+      val alreadyNamed = Option(cause.getMessage).exists(m => m.contains(base))
+      if (alreadyNamed) cause
+      else new IllegalArgumentException(s"$base: ${cause.getMessage}", cause)
+    } else {
+      val detail =
+        s"$base; destination ${move.to} may have been published or already existed and must be checked before retrying append"
+      new IllegalArgumentException(s"$detail (${cause.getMessage})", cause)
+    }
+  }
+
+  // Delete only destinations owned by this commit so unrelated files and earlier appends remain
+  // intact; attach any delete failure without hiding the primary rename error.
   private def rollbackMoved(fs: FileSystem, moved: Vector[Path], primary: Throwable): Unit =
     moved.reverseIterator.foreach { path =>
       val outcome = Try {
         if (fs.exists(path) && !fs.delete(path, false)) {
           ToonDataSourceV2.raise[Unit](
-            ToonDataSourceV2.CommitFailure(s"Failed to roll back partial commit file $path")
+            ToonDataSourceV2.CommitFailure(
+              s"Failed to roll back partial commit file $path; check before retrying append"
+            )
           )
         }
       }.toEither
-      outcome.left.foreach(primary.addSuppressed)
+      outcome.left.foreach { err =>
+        val withPath =
+          if (Option(err.getMessage).exists(_.contains(path.toString))) err
+          else
+            new IllegalArgumentException(
+              s"Failed to roll back partial commit file $path; check before retrying append: ${err.getMessage}",
+              err,
+            )
+        primary.addSuppressed(withPath)
+      }
     }
 
 }

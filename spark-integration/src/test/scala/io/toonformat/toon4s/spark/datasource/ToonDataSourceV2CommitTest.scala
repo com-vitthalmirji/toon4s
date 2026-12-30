@@ -1,5 +1,6 @@
 package io.toonformat.toon4s.spark.datasource
 
+import java.io.IOException
 import java.nio.file.{Files, Path => JPath}
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -180,8 +181,18 @@ class ToonDataSourceV2CommitTest extends FunSuite {
       token: String,
       failOnRenameNumber: Int,
       failOutputDelete: Boolean = false,
+      publishBeforeThrowOnFail: Boolean = false,
+      failDestinationExistsCheckOnFail: Boolean = false,
+      failStagingDelete: Boolean = false,
   ): Configuration = {
-    PartialFailPlainLocalFileSystem.register(token, failOnRenameNumber, failOutputDelete)
+    PartialFailPlainLocalFileSystem.register(
+      token,
+      failOnRenameNumber,
+      failOutputDelete,
+      publishBeforeThrowOnFail,
+      failDestinationExistsCheckOnFail,
+      failStagingDelete,
+    )
     val c = new Configuration()
     c.set("fs.file.impl", classOf[PartialFailPlainLocalFileSystem].getName)
     c.setBoolean("fs.file.impl.disable.cache", true)
@@ -288,6 +299,132 @@ class ToonDataSourceV2CommitTest extends FunSuite {
     }
   }
 
+  test(
+    "when the second rename publishes its destination and then throws, owned output is rolled back"
+  ) {
+    withOutput { output =>
+      val earlierMsg = attempt(output, "earlier", partition = 0, taskId = 0)(0).commit()
+      write(output, "earlier").commit(Array(earlierMsg))
+
+      val msg1 = attempt(output, "failing-throw", partition = 0, taskId = 0)(1).commit()
+      val msg2 = attempt(output, "failing-throw", partition = 1, taskId = 1)(2).commit()
+
+      val token = UUID.randomUUID().toString
+      val faultyConf = partialFailConf(
+        token,
+        failOnRenameNumber = 2,
+        publishBeforeThrowOnFail = true,
+      )
+      try {
+        val failure = intercept[IllegalArgumentException] {
+          new ToonBatchWrite(
+            "failing-throw",
+            output.toUri.toString,
+            "rows",
+            1,
+            schema,
+            faultyConf,
+          ).commit(Array(msg1, msg2))
+        }
+        assert(failure.getMessage.contains("Failed to rename"), failure.getMessage)
+        assert(failure.getCause.isInstanceOf[IOException], s"unexpected cause: ${failure.getCause}")
+        assertEquals(
+          files(output).filter(_.getFileName.toString.endsWith(".toon")).map(Files.readString(_)),
+          List(document(0)),
+          "both moved files must be rolled back when destination ownership is established",
+        )
+        assert(!Files.exists(staging(output, "failing-throw")))
+      } finally PartialFailPlainLocalFileSystem.unregister(token)
+    }
+  }
+
+  test(
+    "when destination ownership cannot be established, the failed rename destination is not deleted and is reported"
+  ) {
+    withOutput { output =>
+      val msg1 = attempt(output, "unowned", partition = 0, taskId = 0)(1).commit()
+      val msg2 = attempt(output, "unowned", partition = 1, taskId = 1)(2).commit()
+
+      val token = UUID.randomUUID().toString
+      val faultyConf = partialFailConf(
+        token,
+        failOnRenameNumber = 2,
+        publishBeforeThrowOnFail = true,
+        failDestinationExistsCheckOnFail = true,
+      )
+      try {
+        val failure = intercept[IllegalArgumentException] {
+          new ToonBatchWrite(
+            "unowned",
+            output.toUri.toString,
+            "rows",
+            1,
+            schema,
+            faultyConf,
+          ).commit(Array(msg1, msg2))
+        }
+        assert(
+          failure.getMessage.contains("must be checked before retrying append"),
+          failure.getMessage,
+        )
+        assertEquals(
+          files(output).filter(_.getFileName.toString.endsWith(".toon")).map(Files.readString(_)),
+          List(document(2)),
+          "file 1 is rolled back while file 2 (unowned) is preserved and reported",
+        )
+      } finally PartialFailPlainLocalFileSystem.unregister(token)
+    }
+  }
+
+  test("a false return from staging delete while staging still exists attaches a cleanup failure") {
+    withOutput { output =>
+      val msg1 = attempt(output, "staging-stuck", partition = 0, taskId = 0)(1).commit()
+      val msg2 = attempt(output, "staging-stuck", partition = 1, taskId = 1)(2).commit()
+
+      val token = UUID.randomUUID().toString
+      val faultyConf = partialFailConf(
+        token,
+        failOnRenameNumber = 2,
+        failStagingDelete = true,
+      )
+      try {
+        val commitFailure = intercept[IllegalArgumentException] {
+          new ToonBatchWrite(
+            "staging-stuck",
+            output.toUri.toString,
+            "rows",
+            1,
+            schema,
+            faultyConf,
+          ).commit(Array(msg1, msg2))
+        }
+        assert(commitFailure.getMessage.contains("Failed to rename"), commitFailure.getMessage)
+        assert(
+          commitFailure.getSuppressed.exists(
+            _.getMessage.contains("Failed to clean up staging directory")
+          ),
+          commitFailure.getSuppressed.map(_.getMessage).mkString("\n"),
+        )
+        assert(Files.exists(staging(output, "staging-stuck")), "staging directory stayed in place")
+
+        val abortFailure = intercept[IllegalArgumentException] {
+          new ToonBatchWrite(
+            "staging-stuck",
+            output.toUri.toString,
+            "rows",
+            1,
+            schema,
+            faultyConf,
+          ).abort(Array(msg1, msg2))
+        }
+        assert(
+          abortFailure.getMessage.contains("Failed to clean up staging directory"),
+          abortFailure.getMessage,
+        )
+      } finally PartialFailPlainLocalFileSystem.unregister(token)
+    }
+  }
+
 }
 
 // The local disk without the two calls that need Hadoop's native library on Windows
@@ -302,22 +439,44 @@ class PlainLocalFileSystem extends RawLocalFileSystem {
 
 final private[datasource] class PartialFailPlainLocalFileSystem extends PlainLocalFileSystem {
 
+  override def exists(f: Path): Boolean =
+    if (
+        f.getName.endsWith(".toon") &&
+        f.getParent != null &&
+        f.getParent.getName != "_temporary" &&
+        PartialFailPlainLocalFileSystem.shouldFailExistsCheck(tokenOpt, f)
+    ) {
+      throw new IOException(s"Simulated exists failure for $f")
+    } else super.exists(f)
+
   override def rename(src: Path, dst: Path): Boolean = {
     val isCommitMove = dst.getName.endsWith(".toon") && dst.getParent != null &&
       dst.getParent.getName != "_temporary"
-    val fail =
-      if (!isCommitMove) false
-      else PartialFailPlainLocalFileSystem.shouldFailRename(tokenOpt)
-    if (fail) false else super.rename(src, dst)
+    if (!isCommitMove) {
+      super.rename(src, dst)
+    } else if (PartialFailPlainLocalFileSystem.shouldFailRename(tokenOpt)) {
+      if (PartialFailPlainLocalFileSystem.shouldPublishBeforeThrow(tokenOpt)) {
+        super.rename(src, dst)
+        throw new IOException(s"Simulated post-publish failure for $dst")
+      } else {
+        false
+      }
+    } else {
+      super.rename(src, dst)
+    }
   }
 
   override def delete(path: Path, recursive: Boolean): Boolean = {
     val isRolledBackFile =
       !recursive && path.getName.endsWith(".toon") && path.getParent != null &&
         Option(path.getParent.getParent).forall(_.getName != "_temporary")
-    val failDelete =
+    val isStagingDir =
+      recursive && path.getParent != null && path.getParent.getName == "_temporary"
+    val failOutput =
       isRolledBackFile && PartialFailPlainLocalFileSystem.shouldFailDelete(tokenOpt)
-    if (failDelete) false else super.delete(path, recursive)
+    val failStaging =
+      isStagingDir && PartialFailPlainLocalFileSystem.shouldFailStagingDelete(tokenOpt)
+    if (failOutput || failStaging) false else super.delete(path, recursive)
   }
 
   private def tokenOpt: Option[String] =
@@ -332,13 +491,35 @@ private[datasource] object PartialFailPlainLocalFileSystem {
   final private case class State(
       failOnRenameNumber: Int,
       failOutputDelete: Boolean,
+      publishBeforeThrowOnFail: Boolean,
+      failDestinationExistsCheckOnFail: Boolean,
+      failStagingDelete: Boolean,
       counter: AtomicInteger,
+      failedExistsCount: AtomicInteger,
   )
 
   private val states = new ConcurrentHashMap[String, State]()
 
-  def register(token: String, failOnRenameNumber: Int, failOutputDelete: Boolean): Unit =
-    states.put(token, State(failOnRenameNumber, failOutputDelete, new AtomicInteger(0))): Unit
+  def register(
+      token: String,
+      failOnRenameNumber: Int,
+      failOutputDelete: Boolean,
+      publishBeforeThrowOnFail: Boolean,
+      failDestinationExistsCheckOnFail: Boolean,
+      failStagingDelete: Boolean,
+  ): Unit =
+    states.put(
+      token,
+      State(
+        failOnRenameNumber,
+        failOutputDelete,
+        publishBeforeThrowOnFail,
+        failDestinationExistsCheckOnFail,
+        failStagingDelete,
+        new AtomicInteger(0),
+        new AtomicInteger(0),
+      ),
+    ): Unit
 
   def unregister(token: String): Unit =
     states.remove(token): Unit
@@ -351,7 +532,19 @@ private[datasource] object PartialFailPlainLocalFileSystem {
       state.counter.incrementAndGet() == state.failOnRenameNumber
     }
 
+  def shouldPublishBeforeThrow(tokenOpt: Option[String]): Boolean =
+    tokenOpt.flatMap(t => Option(states.get(t))).exists(_.publishBeforeThrowOnFail)
+
+  def shouldFailExistsCheck(tokenOpt: Option[String], path: Path): Boolean =
+    tokenOpt.flatMap(t => Option(states.get(t))).exists { state =>
+      state.failDestinationExistsCheckOnFail && path.getName.contains("-1-") &&
+      state.failedExistsCount.incrementAndGet() == 1
+    }
+
   def shouldFailDelete(tokenOpt: Option[String]): Boolean =
     tokenOpt.flatMap(t => Option(states.get(t))).exists(_.failOutputDelete)
+
+  def shouldFailStagingDelete(tokenOpt: Option[String]): Boolean =
+    tokenOpt.flatMap(t => Option(states.get(t))).exists(_.failStagingDelete)
 
 }
