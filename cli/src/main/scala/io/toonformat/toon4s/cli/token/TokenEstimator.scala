@@ -32,12 +32,14 @@ object TokenEstimator {
   def resolveEncoding(name: String): Encoding =
     registry.getEncoding(encodingTypeFor(name))
 
+  // Both count with countTokensOrdinary. countTokens throws when the text has the name of a special
+  // token in it, such as <|endoftext|>, and in a document that name is only text.
   def estimateTokens(text: String): Int =
-    if (text.isEmpty) 0 else resolveEncoding("cl100k").countTokens(text)
+    if (text.isEmpty) 0 else resolveEncoding("cl100k").countTokensOrdinary(text)
 
   def estimateTokens(text: String, tokenizer: String): Int = {
     val enc = resolveEncoding(tokenizer)
-    if (text.isEmpty) 0 else enc.countTokens(text)
+    if (text.isEmpty) 0 else enc.countTokensOrdinary(text)
   }
 
 }
