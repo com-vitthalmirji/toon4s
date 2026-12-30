@@ -133,7 +133,7 @@ object SparkJsonInterop {
     }
     JObj(VectorMap.from(pairs))
 
-  // ========== Leaf & Fallback Types (Shared Zero-Alloc Dispatch) ==========
+  // ========== Leaf & Fallback Types (Shared Dispatch) ==========
 
   case leafType =>
     SparkCellDispatch.dispatchLeaf(
