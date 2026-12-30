@@ -407,21 +407,23 @@ final private[datasource] class ToonBatchWrite(
         if (fs.exists(tempPath))
           fs.listStatus(tempPath).filter(_.isFile).map(_.getPath.getName).toSet
         else Set.empty[String]
-      StagedMove
+      val moves = StagedMove
         .plan(messages.toVector, tempPath, staged, finalPath)
         .fold(ToonDataSourceV2.raise, identity)
-        .foreach { move =>
-          if (!fs.rename(move.from, move.to)) {
-            ToonDataSourceV2.raise[Unit](
-              ToonDataSourceV2.CommitFailure(s"Failed to rename ${move.from} to ${move.to}")
-            )
-          }
-        }
+      applyMoves(fs, moves.toList, Vector.empty).left.foreach {
+        case (primary, moved) =>
+          rollbackMoved(fs, moved, primary)
+          ToonDataSourceV2.raiseThrowable[Unit](primary)
+      }
     }.toEither
 
     val cleanupResult = Try {
       fs.delete(tempPath, true)
     }.toEither
+
+    cleanupResult.left.foreach { cleanupError =>
+      moveResult.left.foreach(_.addSuppressed(cleanupError))
+    }
 
     moveResult.left.foreach(ToonDataSourceV2.raiseThrowable[Unit])
     cleanupResult.left.foreach(ToonDataSourceV2.raiseThrowable[Unit])
@@ -432,6 +434,46 @@ final private[datasource] class ToonBatchWrite(
     val fs = tempPath.getFileSystem(conf)
     Try(fs.delete(tempPath, true)).failed.foreach(ToonDataSourceV2.raiseThrowable[Unit])
   }
+
+  @tailrec
+  private def applyMoves(
+      fs: FileSystem,
+      remaining: List[StagedMove],
+      moved: Vector[Path],
+  ): Either[(Throwable, Vector[Path]), Unit] =
+    remaining match {
+    case Nil =>
+      Right(())
+    case move :: tail =>
+      val renamed = Try(fs.rename(move.from, move.to)).toEither.flatMap {
+        case true  => Right(())
+        case false =>
+          Left(
+            ToonDataSourceV2.toException(
+              ToonDataSourceV2.CommitFailure(s"Failed to rename ${move.from} to ${move.to}")
+            )
+          )
+      }
+      renamed match {
+      case Right(())  => applyMoves(fs, tail, moved :+ move.to)
+      case Left(fail) => Left(fail -> moved)
+      }
+    }
+
+  // Delete only the unique destinations already renamed by this commit so unrelated files and
+  // earlier appends remain intact; attach any delete failure without hiding the primary rename
+  // error.
+  private def rollbackMoved(fs: FileSystem, moved: Vector[Path], primary: Throwable): Unit =
+    moved.reverseIterator.foreach { path =>
+      val outcome = Try {
+        if (fs.exists(path) && !fs.delete(path, false)) {
+          ToonDataSourceV2.raise[Unit](
+            ToonDataSourceV2.CommitFailure(s"Failed to roll back partial commit file $path")
+          )
+        }
+      }.toEither
+      outcome.left.foreach(primary.addSuppressed)
+    }
 
 }
 

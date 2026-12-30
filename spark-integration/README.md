@@ -312,9 +312,18 @@ val toonDf = spark.read
 
 Every append adds new files, also from another application. Running the same append again adds its rows again. Use `mode("overwrite")` to replace the output.
 
-The files of a write are moved one by one, not all at once. If a move fails part way, the write fails, but the files that were already moved stay in the output. Running the same append again then adds their rows again. This is still open in [#161](https://github.com/com-vitthalmirji/toon4s/issues/161).
+#### Partial write guarantees and recovery
 
-Note: `format("toon")` commit uses filesystem rename semantics. On object stores, rename behavior can differ from HDFS/local filesystems. For object-store-heavy pipelines, prefer `writeToon(...)` and validate commit behavior in your environment.
+`format("toon")` stages task outputs under `_temporary/<queryId>/` with unique per-query filenames (`part-<partition>-<task>-<queryId>-<chunk>.toon`) and promotes them into the output directory one by one on commit.
+
+- **Failure mid-commit:** If a rename fails after earlier files were moved, `ToonBatchWrite.commit` attempts a best-effort rollback by deleting only the files moved by that `queryId`, then removes `_temporary/<queryId>`. Earlier appends, unrelated files, and other active queries' staging directories are never touched. Any delete error during rollback is attached as a suppressed exception on the primary `CommitFailure` rather than hidden.
+- **Reader visibility & retry safety:** When rollback deletes succeed, readers see none of the failed write's rows (`append` preserves prior output; `mode("overwrite")` deletes the target directory in `toBatch` before tasks run, so a failed overwrite leaves the output empty after rollback). Retrying `append` then publishes every row once with no duplicates. During the short commit loop before rollback finishes, or if rollback deletion itself fails, readers may observe `part-*-<queryId>-*.toon` files from the failed write; check for suppressed rollback errors before retrying `append`.
+
+| Filesystem class | Partial-write & reader guarantee | Recovery steps |
+| --- | --- | --- |
+| Local / POSIX (`file://`) | Single-file `rename` and `delete` are atomic on the host. After a failed commit rolls back, readers see prior data (`append`) or an empty directory (`overwrite`) with staging removed. | Fix the underlying path/disk issue and retry the Spark write (`append` will not duplicate rows). |
+| HDFS / atomic-rename DFS (`hdfs://`, ViewFS) | Single-file `rename` is atomic in the NameNode, though multi-file commit is not a single transaction (concurrent readers may briefly see partial files mid-loop before rollback deletes them). | Retry `append` after transient failures. If rollback itself reported a suppressed delete failure, remove the named `part-*-<queryId>-*.toon` files before retrying `append`. |
+| Cloud object stores (`s3a://`, `gs://`, `abfs://`) | `rename` is copy-then-delete (non-atomic) and rollback `delete` is best-effort. Network/permission errors mid-commit or mid-rollback can leave `part-*-<queryId>-*.toon` objects visible to readers or leftover objects under `_temporary/<queryId>/`. | Delete any orphaned `part-*-<queryId>-*.toon` objects and `_temporary/<queryId>/` before retrying `append`, use `mode("overwrite")` only if replacing the whole target is safe, or prefer `writeToon(...)` for object-store-heavy pipelines. |
 
 ### Spark SQL extensions provider
 
