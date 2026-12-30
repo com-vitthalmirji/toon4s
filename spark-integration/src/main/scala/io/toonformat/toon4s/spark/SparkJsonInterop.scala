@@ -7,8 +7,8 @@ import scala.util.Try
 import io.toonformat.toon4s.JsonValue
 import io.toonformat.toon4s.JsonValue._
 import io.toonformat.toon4s.encode.Primitives
-import io.toonformat.toon4s.internal.ShortestDecimal
 import io.toonformat.toon4s.spark.error.SparkToonError
+import io.toonformat.toon4s.spark.internal.SparkCellDispatch
 import org.apache.spark.sql.Row
 import org.apache.spark.sql.types._
 
@@ -98,39 +98,6 @@ object SparkJsonInterop {
    *   Corresponding JsonValue
    */
   private def fieldToJsonValue(value: Any, dataType: DataType): JsonValue = dataType match {
-  // ========== Primitive Types ==========
-
-  case StringType =>
-    JString(value.asInstanceOf[String])
-
-  case IntegerType =>
-    JNumber(BigDecimal(value.asInstanceOf[Int]))
-
-  case LongType =>
-    JNumber(BigDecimal(value.asInstanceOf[Long]))
-
-  case DoubleType =>
-    val d = value.asInstanceOf[Double]
-    if (d.isNaN || d.isInfinity) JNull // NaN and Infinity not supported in JSON
-    else JNumber(ShortestDecimal(d))
-
-  case FloatType =>
-    val f = value.asInstanceOf[Float]
-    if (f.isNaN || f.isInfinity) JNull
-    else JNumber(ShortestDecimal(f.toDouble))
-
-  case BooleanType =>
-    JBool(value.asInstanceOf[Boolean])
-
-  case ByteType =>
-    JNumber(BigDecimal(value.asInstanceOf[Byte].toInt))
-
-  case ShortType =>
-    JNumber(BigDecimal(value.asInstanceOf[Short].toInt))
-
-  case DecimalType() =>
-    JNumber(BigDecimal(value.asInstanceOf[java.math.BigDecimal]))
-
   // ========== Complex Types (Recursive) ==========
 
   case ArrayType(elementType, _) =>
@@ -166,40 +133,14 @@ object SparkJsonInterop {
     }
     JObj(VectorMap.from(pairs))
 
-  // ========== Temporal Types ==========
+  // ========== Leaf & Fallback Types (Shared Zero-Alloc Dispatch) ==========
 
-  case DateType =>
-    JString(value.asInstanceOf[java.sql.Date].toString)
-
-  case TimestampType =>
-    JString(value.asInstanceOf[java.sql.Timestamp].toInstant.toString)
-
-  case TimestampNTZType =>
-    value match {
-    case localDateTime: java.time.LocalDateTime =>
-      JString(localDateTime.toString)
-    case timestamp: java.sql.Timestamp =>
-      JString(timestamp.toLocalDateTime.toString)
-    case other =>
-      JString(other.toString)
-    }
-
-  // ========== Binary Types ==========
-
-  case BinaryType =>
-    val bytes = value.asInstanceOf[Array[Byte]]
-    JString(java.util.Base64.getEncoder.encodeToString(bytes))
-
-  // ========== Null Type ==========
-
-  case NullType =>
-    JNull
-
-  // ========== Unsupported Types ==========
-
-  case other =>
-    // Fallback: convert to string representation
-    JString(value.toString)
+  case leafType =>
+    SparkCellDispatch.dispatchLeaf(
+      new SparkCellDispatch.AnyValueReader(value),
+      leafType,
+      SparkCellDispatch.JsonLeafSink,
+    )
   }
 
   /**

@@ -10,7 +10,7 @@ import io.toonformat.toon4s.JsonValue
 import io.toonformat.toon4s.JsonValue._
 import io.toonformat.toon4s.encode.{Encoders => ToonEncoders, Primitives}
 import io.toonformat.toon4s.spark.error.SparkToonError
-import io.toonformat.toon4s.spark.internal.SparkConfUtils
+import io.toonformat.toon4s.spark.internal.{SparkCellDispatch, SparkConfUtils}
 import io.toonformat.toon4s.spark.llm.{
   LlmChunkRequest,
   LlmPartitionIdempotency,
@@ -507,6 +507,8 @@ object SparkToonOps {
     df.mapPartitions { rows =>
       val buffer = new scala.collection.mutable.ArrayBuffer[Array[String]](maxRowsPerChunk)
       val chunks = scala.collection.mutable.ArrayBuffer.empty[String]
+      val cellReader = new SparkCellDispatch.RowCellReader
+      val tokenSink = new SparkCellDispatch.ToonTokenSink(delim)
 
       def flush(force: Boolean): Unit = {
         if (buffer.nonEmpty && (force || buffer.size >= maxRowsPerChunk)) {
@@ -519,7 +521,8 @@ object SparkToonOps {
         val tokens = new Array[String](fieldTypes.length)
         var i = 0
         while (i < fieldTypes.length) {
-          tokens(i) = formatCell(row, i, fieldTypes(i), delim)
+          tokens(i) =
+            SparkCellDispatch.dispatchLeaf(cellReader.reset(row, i), fieldTypes(i), tokenSink)
           i += 1
         }
         buffer += tokens
@@ -532,44 +535,15 @@ object SparkToonOps {
   }
 
   /**
-   * Format a single typed cell to a canonical TOON token. Mirrors
-   * `SparkJsonInterop.fieldToJsonValue` followed by `encodePrimitive` so the output is identical to
-   * the general encode path.
+   * Format a single typed cell to a canonical TOON token using the shared `SparkCellDispatch` table
+   * so output is identical to `SparkJsonInterop.fieldToJsonValue` followed by `encodePrimitive`.
    */
-  private def formatCell(row: Row, i: Int, dataType: DataType, delim: Delimiter): String =
-    if (row.isNullAt(i)) Primitives.nullToken
-    else
-      dataType match {
-      case StringType  => Primitives.encodeStringLiteral(row.getString(i), delim)
-      case IntegerType => Primitives.formatLong(row.getInt(i).toLong)
-      case LongType    => Primitives.formatLong(row.getLong(i))
-      case DoubleType  =>
-        val d = row.getDouble(i)
-        if (d.isNaN || d.isInfinity) Primitives.nullToken else Primitives.formatDouble(d)
-      case FloatType =>
-        val f = row.getFloat(i)
-        if (f.isNaN || f.isInfinity) Primitives.nullToken else Primitives.formatDouble(f.toDouble)
-      case BooleanType    => Primitives.formatBoolean(row.getBoolean(i))
-      case ByteType       => Primitives.formatLong(row.getByte(i).toLong)
-      case ShortType      => Primitives.formatLong(row.getShort(i).toLong)
-      case _: DecimalType => Primitives.formatBigDecimal(BigDecimal(row.getDecimal(i)))
-      case DateType       =>
-        Primitives.encodeStringLiteral(row.getAs[java.sql.Date](i).toString, delim)
-      case TimestampType =>
-        Primitives.encodeStringLiteral(row.getAs[java.sql.Timestamp](i).toInstant.toString, delim)
-      case TimestampNTZType =>
-        val text = row.get(i) match {
-        case ldt: java.time.LocalDateTime => ldt.toString
-        case ts: java.sql.Timestamp       => ts.toLocalDateTime.toString
-        case other                        => other.toString
-        }
-        Primitives.encodeStringLiteral(text, delim)
-      case BinaryType =>
-        val encoded = java.util.Base64.getEncoder.encodeToString(row.getAs[Array[Byte]](i))
-        Primitives.encodeStringLiteral(encoded, delim)
-      case NullType => Primitives.nullToken
-      case _        => Primitives.encodeStringLiteral(row.get(i).toString, delim)
-      }
+  private[spark] def formatCell(row: Row, i: Int, dataType: DataType, delim: Delimiter): String =
+    SparkCellDispatch.dispatchLeaf(
+      new SparkCellDispatch.RowCellReader().reset(row, i),
+      dataType,
+      new SparkCellDispatch.ToonTokenSink(delim),
+    )
 
   private def encodeNestedChunkDataset(
       df: DataFrame,
