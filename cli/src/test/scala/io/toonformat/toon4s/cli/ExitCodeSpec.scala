@@ -72,6 +72,19 @@ class ExitCodeSpec extends FunSuite {
     assertEquals(cli(tempFile(".toon", "a: 1").toString), Result(0, """{"a":1}""", ""))
   }
 
+  test("text with the name of a special token is converted with --stats and --optimize") {
+    val (json, toon) = ("""{"a":"x <|endoftext|>"}""", "a: x <|endoftext|>")
+    List(
+      cli("--stats", tempFile(".json", json).toString) -> toon,
+      cli("--optimize", tempFile(".json", json).toString) -> toon,
+      cli("--stats", tempFile(".toon", toon).toString) -> json,
+    ).foreach {
+      case (result, expected) =>
+        assertEquals((result.exitCode, result.out), (0, expected), result.err)
+        assert(result.err.startsWith("[stats] tokenizer=CL100K_BASE"), result.err)
+    }
+  }
+
   test("an invalid option before --help is still an error; after it, nothing more is read") {
     val before = cli("--nope", "--help")
     assertEquals((before.exitCode, before.err), (1, "Error: Unknown option --nope"))
