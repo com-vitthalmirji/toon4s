@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.13.1] - 2027-01-01
+
+
+### Bug fixes
+- keep values out of error messages (#273) ([`4c2d7b4`](https://github.com/com-vitthalmirji/toon4s/commit/4c2d7b4f98bd5126e9f796a08ae438cb898b3b05)) by @Ayush21-AI
+
+
+
+### Other
+- pr_number: ([`ff55f4c`](https://github.com/com-vitthalmirji/toon4s/commit/ff55f4cdfa26ac4f393a194b48274989ea115017)) [#285](https://github.com/com-vitthalmirji/toon4s/pull/285) by @vim89
+
+
 ## [0.13.0] - 2026-12-27
 
 
