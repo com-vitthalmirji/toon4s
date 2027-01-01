@@ -76,9 +76,9 @@ private[toon4s] object Normalize {
     val fields = builder.result()
     if (fields.size == count) JObj(fields)
     else {
-      val names = map.iterator.map { case (key, _) => stringifyKey(key) }.toVector
-      val repeated = names.diff(names.distinct).head
-      throw EncodeError.Normalization(s"Two keys of a map have the same name \"$repeated\"")
+      throw EncodeError.Normalization(
+        "Two keys of a map have the same name, as the number 1 and the string \"1\" would"
+      )
     }
   }
 

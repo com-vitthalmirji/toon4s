@@ -7,6 +7,7 @@ import scala.collection.immutable.VectorMap
 import io.toonformat.toon4s.JsonValue._
 import io.toonformat.toon4s.decode.parsers.ArrayHeaderInfo
 import io.toonformat.toon4s.encode.Primitives
+import io.toonformat.toon4s.error.MessageText
 
 /**
  * Shared recursive tabular column layout used by encoding, decoding, and streaming paths.
@@ -238,7 +239,7 @@ private[toon4s] object TabularLayout {
         loop(next ::: tail)
       case other =>
         throw new IllegalStateException(
-          s"Expected nested object for tabular group '$name', got $other"
+          s"Expected nested object for tabular group '$name', got ${MessageText.kindOf(other)}"
         )
       }
     }

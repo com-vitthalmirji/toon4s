@@ -83,16 +83,14 @@ class ToonRowShapeTest extends SparkTestSuite {
     }
   }
 
-  test("a document with several arrays of objects fails and names them") {
+  test("a document with several arrays of objects fails and counts them") {
     val message =
       failure("users[1]{id,name}:\n  1,Ada\npage:\n  admins[1]{id,name}:\n    2,Bob")
     assert(
-      message.contains(
-        "TOON document has more than one array that could hold the rows: users, page.admins"
-      ),
+      message.contains("TOON document has 2 arrays that could hold the rows"),
       message,
     )
-    assert(failure("users[1]{id,name}:\n  1,Ada\nerrors[0]:").contains("users, errors"))
+    assert(failure("users[1]{id,name}:\n  1,Ada\nerrors[0]:").contains("2 arrays"))
   }
 
   test("one bad document fails the read, even next to good ones") {

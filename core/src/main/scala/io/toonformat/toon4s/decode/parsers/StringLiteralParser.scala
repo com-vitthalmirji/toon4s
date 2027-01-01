@@ -83,12 +83,12 @@ object StringLiteralParser {
                 (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
               )
           )
-            throw DecodeError.Syntax(s"Invalid \\u escape: expected 4 hex digits, got '$hex'")
+            throw DecodeError.Syntax("Invalid \\u escape: expected 4 hex digits")
           val cp = Integer.parseInt(hex, 16)
           if (cp >= 0xD800 && cp <= 0xDFFF)
-            throw DecodeError.Syntax(s"Invalid \\u$hex: lone surrogate is not permitted")
+            throw DecodeError.Syntax("Invalid \\u escape: lone surrogate is not permitted")
           builder.append(cp.toChar); i += 6
-        case other => throw DecodeError.Syntax(s"Invalid escape sequence: \\$other")
+        case _ => throw DecodeError.Syntax("Invalid escape sequence")
         }
       case '\\' =>
         throw DecodeError.Syntax("Unterminated escape sequence in string literal")
@@ -182,13 +182,13 @@ object StringLiteralParser {
                 (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
               )
           )
-            throw DecodeError.Syntax(s"Invalid \\u escape: expected 4 hex digits, got '$hex'")
+            throw DecodeError.Syntax("Invalid \\u escape: expected 4 hex digits")
           val cp = Integer.parseInt(hex, 16)
           if (cp >= 0xD800 && cp <= 0xDFFF)
-            throw DecodeError.Syntax(s"Invalid \\u$hex: lone surrogate is not permitted")
+            throw DecodeError.Syntax("Invalid \\u escape: lone surrogate is not permitted")
           builder.append(cp.toChar); i += 6
-        case other =>
-          throw DecodeError.Syntax(s"Invalid escape sequence: \\$other")
+        case _ =>
+          throw DecodeError.Syntax("Invalid escape sequence")
         }
       case '\\' =>
         throw DecodeError.Syntax("Unterminated escape sequence in string literal")

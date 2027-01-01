@@ -8,7 +8,7 @@ import scala.deriving.Mirror
 
 import io.toonformat.toon4s.JsonValue
 import io.toonformat.toon4s.JsonValue._
-import io.toonformat.toon4s.error.DecodeError
+import io.toonformat.toon4s.error.{DecodeError, MessageText}
 
 trait Decoder[A]:
 
@@ -23,37 +23,37 @@ object Decoder:
 
     def apply(v: JsonValue) = v match
     case JString(s) => Right(s)
-    case other      => Left(DecodeError.Mapping(s"Expected string, found $other"))
+    case other      => Left(MappingError.kind("string", other))
 
   given Decoder[Boolean] with
 
     def apply(v: JsonValue) = v match
     case JBool(b) => Right(b)
-    case other    => Left(DecodeError.Mapping(s"Expected boolean, found $other"))
+    case other    => Left(MappingError.kind("boolean", other))
 
   given Decoder[BigDecimal] with
 
     def apply(v: JsonValue) = v match
     case JNumber(n) => Right(n)
-    case other      => Left(DecodeError.Mapping(s"Expected number, found $other"))
+    case other      => Left(MappingError.kind("number", other))
 
   given Decoder[Int] with
 
     def apply(v: JsonValue) = v match
     case JNumber(n) if n.isValidInt => Right(n.toInt)
-    case other                      => Left(DecodeError.Mapping(s"Expected int, found $other"))
+    case other                      => Left(MappingError.whole("int", other))
 
   given Decoder[Long] with
 
     def apply(v: JsonValue) = v match
     case JNumber(n) if n.isValidLong => Right(n.toLong)
-    case other                       => Left(DecodeError.Mapping(s"Expected long, found $other"))
+    case other                       => Left(MappingError.whole("long", other))
 
   given Decoder[Double] with
 
     def apply(v: JsonValue) = v match
     case JNumber(n) => Right(n.toDouble)
-    case other      => Left(DecodeError.Mapping(s"Expected double, found $other"))
+    case other      => Left(MappingError.kind("double", other))
 
   // Collections
   given [A](using d: Decoder[A]): Decoder[List[A]] with
@@ -61,13 +61,13 @@ object Decoder:
     def apply(v: JsonValue) = v match
     case JArray(xs) =>
       xs.foldLeft[Either[DecodeError, List[A]]](Right(Nil)) {
-        (acc, j) =>
-          for
-            list <- acc
-            a <- d(j)
-          yield a :: list
+        case (Right(list), j) =>
+          d(j) match
+          case Right(a) => Right(a :: list)
+          case Left(e)  => Left(MappingError.at(s"Item ${list.length + 1}", e))
+        case (failed, _) => failed
       }.map(_.reverse)
-    case other => Left(DecodeError.Mapping(s"Expected array, found $other"))
+    case other => Left(MappingError.kind("array", other))
 
   given [A](using d: Decoder[A]): Decoder[Vector[A]] with
 
@@ -79,9 +79,9 @@ object Decoder:
       while it.hasNext && err == null do
         d(it.next()) match
         case Right(a) => b += a
-        case Left(e)  => err = e
+        case Left(e)  => err = MappingError.at(s"Item ${b.result().length + 1}", e)
       if err == null then Right(b.result()) else Left(err.nn)
-    case other => Left(DecodeError.Mapping(s"Expected array, found $other"))
+    case other => Left(MappingError.kind("array", other))
 
   given [A](using d: Decoder[A]): Decoder[Option[A]] with
 
@@ -100,9 +100,9 @@ object Decoder:
         val (k, j) = it.next()
         d(j) match
         case Right(a) => b += k -> a
-        case Left(e)  => err = e
+        case Left(e)  => err = MappingError.at(s"Entry ${b.result().size + 1}", e)
       if err == null then Right(b.result()) else Left(err.nn)
-    case other => Left(DecodeError.Mapping(s"Expected object, found $other"))
+    case other => Left(MappingError.kind("object", other))
 
   // Product derivation (case classes)
   inline given derived[A](using m: Mirror.ProductOf[A]): Decoder[A] =
@@ -121,7 +121,7 @@ object Decoder:
       def apply(v: JsonValue) = v match
       case JObj(fields) =>
         decodeProduct[A](fields, labels, decs, flags)
-      case other => Left(DecodeError.Mapping(s"Expected object for product, found $other"))
+      case other => Left(MappingError.kind("object for product", other))
     }
 
   private inline def constValueTuple[T <: Tuple]: List[String] =
@@ -151,7 +151,7 @@ object Decoder:
       case Some(value) =>
         dec(value) match
         case Right(a) => builder(i) = a
-        case Left(e)  => err = e
+        case Left(e)  => err = MappingError.at(s"Field '$label'", e)
       case None =>
         if isOpt then builder(i) = None
         else err = DecodeError.Mapping(s"Missing required field '$label'")
@@ -163,7 +163,9 @@ object Decoder:
           def productArity: Int = builder.length
           def productElement(n: Int): Any = builder(n)
         }))
-      catch case t: Throwable => Left(DecodeError.Mapping(t.getMessage))
+      catch
+        case t: Throwable =>
+          Left(DecodeError.Mapping(s"The constructor failed: ${MessageText.reasonOf(t)}"))
     else Left(err.nn)
 
   private inline def isOption[A]: Boolean = inline erasedValue[A] match
@@ -182,8 +184,8 @@ object Decoder:
     case JString(s) =>
       try Right(Instant.parse(s))
       catch
-        case _: Throwable => Left(DecodeError.Mapping(s"Instant expected (ISO-8601), found: $s"))
-    case other => Left(DecodeError.Mapping(s"Expected string for Instant, found $other"))
+        case _: Throwable => Left(MappingError.format("Instant (ISO-8601)"))
+    case other => Left(MappingError.kind("string for Instant", other))
 
   given Decoder[LocalDate] with
 
@@ -192,8 +194,8 @@ object Decoder:
       try Right(LocalDate.parse(s))
       catch
         case _: Throwable =>
-          Left(DecodeError.Mapping(s"LocalDate expected (YYYY-MM-DD), found: $s"))
-    case other => Left(DecodeError.Mapping(s"Expected string for LocalDate, found $other"))
+          Left(MappingError.format("LocalDate (YYYY-MM-DD)"))
+    case other => Left(MappingError.kind("string for LocalDate", other))
 
   given Decoder[LocalDateTime] with
 
@@ -203,25 +205,25 @@ object Decoder:
       catch
         case _: Throwable =>
           Left(
-            DecodeError.Mapping(s"LocalDateTime expected (YYYY-MM-DDThh:mm:ss[.SSS]), found: $s")
+            MappingError.format("LocalDateTime (YYYY-MM-DDThh:mm:ss[.SSS])")
           )
-    case other => Left(DecodeError.Mapping(s"Expected string for LocalDateTime, found $other"))
+    case other => Left(MappingError.kind("string for LocalDateTime", other))
 
   given Decoder[OffsetDateTime] with
 
     def apply(v: JsonValue) = v match
     case JString(s) =>
       try Right(OffsetDateTime.parse(s))
-      catch case _: Throwable => Left(DecodeError.Mapping(s"OffsetDateTime expected, found: $s"))
-    case other => Left(DecodeError.Mapping(s"Expected string for OffsetDateTime, found $other"))
+      catch case _: Throwable => Left(MappingError.format("OffsetDateTime (ISO-8601)"))
+    case other => Left(MappingError.kind("string for OffsetDateTime", other))
 
   given Decoder[ZonedDateTime] with
 
     def apply(v: JsonValue) = v match
     case JString(s) =>
       try Right(ZonedDateTime.parse(s))
-      catch case _: Throwable => Left(DecodeError.Mapping(s"ZonedDateTime expected, found: $s"))
-    case other => Left(DecodeError.Mapping(s"Expected string for ZonedDateTime, found $other"))
+      catch case _: Throwable => Left(MappingError.format("ZonedDateTime (ISO-8601)"))
+    case other => Left(MappingError.kind("string for ZonedDateTime", other))
 
   given Decoder[LocalTime] with
 
@@ -230,5 +232,5 @@ object Decoder:
       try Right(LocalTime.parse(s))
       catch
         case _: Throwable =>
-          Left(DecodeError.Mapping(s"LocalTime expected (hh:mm[:ss[.SSS]]), found: $s"))
-    case other => Left(DecodeError.Mapping(s"Expected string for LocalTime, found $other"))
+          Left(MappingError.format("LocalTime (hh:mm[:ss[.SSS]])"))
+    case other => Left(MappingError.kind("string for LocalTime", other))

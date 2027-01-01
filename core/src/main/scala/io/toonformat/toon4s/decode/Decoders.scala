@@ -11,7 +11,7 @@ import io.toonformat.toon4s.{Constants => C, JsonValue}
 import io.toonformat.toon4s.{DecodeOptions, Delimiter}
 import io.toonformat.toon4s.JsonValue._
 import io.toonformat.toon4s.decode.parsers.{DelimitedValuesParser, Token}
-import io.toonformat.toon4s.error.DecodeError
+import io.toonformat.toon4s.error.{DecodeError, MessageText}
 import io.toonformat.toon4s.internal.{ParsedTabularHeader, TabularLayout}
 
 /**
@@ -52,7 +52,7 @@ object Decoders {
       case CountError(declared, actual, error, header) =>
         header.fold[RowCheck](RowCheck.Invalid(error))(RowCheck.Mismatch(declared, actual, _))
       case e: DecodeError => RowCheck.Invalid(e)
-      case NonFatal(e)    => RowCheck.Invalid(DecodeError.Unexpected(e.getMessage))
+      case NonFatal(e)    => RowCheck.Invalid(DecodeError.Unexpected(MessageText.reasonOf(e)))
     }
   }
 
@@ -129,10 +129,7 @@ object Decoders {
         cursor.advance()
         val (key, value) = decodeField(line, line.content, scope.depth, cursor, options)
         if (options.strictness == Strictness.Strict && fields.contains(key))
-          Scope.reject(
-            line,
-            s"Duplicate key '${InternalKeyEncoding.decode(key)._1}' at the same depth",
-          )
+          Scope.reject(line, "Duplicate key at the same depth")
         loop(fields.updated(key, value))
       case None => fields
       }

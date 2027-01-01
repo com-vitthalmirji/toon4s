@@ -27,6 +27,16 @@ final case class ErrorLocation(line: Int, column: Int, snippet: String) {
  * All errors extend [[java.lang.RuntimeException RuntimeException]] for Java interoperability and
  * can be caught as standard exceptions.
  *
+ * ==What a message may say==
+ * A message ends up in logs, so it says what is wrong with a value and not what the value is:
+ * "found a string", and not the string. It may have:
+ *   - a position, a count or a limit
+ *   - a name that is part of a schema: a field of a table header, of a case class or of a Spark
+ *     schema
+ *
+ * The key of an object is data, because an object can be a map from customer ids. The text of a
+ * failure from other code can have anything in it, so a message names only its class.
+ *
  * @see
  *   [[EncodeError]] for encoding failures
  * @see

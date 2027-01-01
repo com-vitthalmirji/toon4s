@@ -985,26 +985,24 @@ object SparkToonOps {
    * several arrays, would lose data without a sign.
    */
   private def extractRows(value: JsonValue): Either[SparkToonError, Vector[JsonValue]] = {
-    def rowArrays(value: JsonValue, path: Vector[String]): Vector[(String, Vector[JsonValue])] =
+    def rowArrays(value: JsonValue): Vector[Vector[JsonValue]] =
       value match {
       case JArray(rows) if rows.forall {
             case JObj(_) => true
             case _       => false
           } =>
-        Vector(path.mkString(".") -> rows)
-      case JObj(fields) =>
-        fields.iterator.flatMap { case (key, field) => rowArrays(field, path :+ key) }.toVector
-      case _ => Vector.empty
+        Vector(rows)
+      case JObj(fields) => fields.valuesIterator.flatMap(rowArrays).toVector
+      case _            => Vector.empty
       }
 
-    rowArrays(value, Vector.empty) match {
-    case Vector((_, rows)) => Right(rows)
-    case Vector()          =>
+    rowArrays(value) match {
+    case Vector(rows) => Right(rows)
+    case Vector()     =>
       Left(SparkToonError.ConversionError("TOON document has no array of row objects"))
     case several =>
-      val paths = several.map(_._1).mkString(", ")
       Left(SparkToonError.ConversionError(
-        s"TOON document has more than one array that could hold the rows: $paths"
+        s"TOON document has ${several.length} arrays that could hold the rows"
       ))
     }
   }

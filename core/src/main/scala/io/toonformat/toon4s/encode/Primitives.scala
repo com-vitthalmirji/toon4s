@@ -5,7 +5,7 @@ import scala.annotation.tailrec
 
 import io.toonformat.toon4s.{Constants => C, Delimiter}
 import io.toonformat.toon4s.JsonValue._
-import io.toonformat.toon4s.error.EncodeError
+import io.toonformat.toon4s.error.{EncodeError, MessageText}
 import io.toonformat.toon4s.internal.{ShortestDecimal, UnicodeText}
 
 private[toon4s] object Primitives {
@@ -15,7 +15,7 @@ private[toon4s] object Primitives {
   case JBool(b)   => if (b) C.TrueLiteral else C.FalseLiteral
   case JNumber(n) => normalizeNumber(n)
   case JString(s) => encodeStringLiteral(s, delim)
-  case other      => throw new IllegalArgumentException(s"Not a primitive: $other")
+  case other => throw new IllegalArgumentException(s"Not a primitive: ${MessageText.kindOf(other)}")
   }
 
   def encodeStringLiteral(s: String, delim: Delimiter): String = {
@@ -291,7 +291,7 @@ private[toon4s] object Primitives {
   case JBool(b)   => if (b) out.write(C.TrueLiteral) else out.write(C.FalseLiteral)
   case JNumber(n) => out.write(normalizeNumber(n))
   case JString(s) => writeStringLiteral(s, delim, out)
-  case other      => throw new IllegalArgumentException(s"Not a primitive: $other")
+  case other => throw new IllegalArgumentException(s"Not a primitive: ${MessageText.kindOf(other)}")
   }
 
   def writeStringLiteral(s: String, delim: Delimiter, out: java.io.Writer): Unit =

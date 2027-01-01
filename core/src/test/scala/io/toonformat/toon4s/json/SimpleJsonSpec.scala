@@ -44,7 +44,7 @@ class SimpleJsonSpec extends FunSuite {
   }
 
   test("digits outside ASCII are not JSON digits") {
-    assertEquals(error("\u0661"), "Unexpected character '\u0661' at position 0")
+    assertEquals(error("\u0661"), "Unexpected character at position 0")
     assertEquals(error("1\u0662"), "Unexpected trailing content at position 1")
     assertEquals(error("1.\u0663"), "Expected digit after decimal point at position 2")
     assertEquals(error("1e\u0664"), "Expected digit in exponent at position 2")
@@ -75,7 +75,7 @@ class SimpleJsonSpec extends FunSuite {
 
   test("a unicode escape needs four hex digits") {
     List("+123", "-123", " 123", "12g4", "\uff11234").foreach { hex =>
-      assertEquals(error("\"\\u" + hex + "\""), s"Invalid unicode escape at position 1: \\u$hex")
+      assertEquals(error("\"\\u" + hex + "\""), "Invalid unicode escape at position 1")
     }
     assertEquals(error("\"\\u12\""), "Invalid unicode escape sequence")
   }
@@ -85,9 +85,9 @@ class SimpleJsonSpec extends FunSuite {
       SimpleJson.parse(" \t\r\n{ \"a\" :\n1 }\t"),
       JObj(VectorMap("a" -> JNumber(1))),
     )
-    assertEquals(error("\u000b1"), "Unexpected character '\u000b' at position 0")
+    assertEquals(error("\u000b1"), "Unexpected character at position 0")
     assertEquals(error("1\f"), "Unexpected trailing content at position 1")
-    assertEquals(error("[1,\u20032]"), "Unexpected character '\u2003' at position 3")
+    assertEquals(error("[1,\u20032]"), "Unexpected character at position 3")
   }
 
 }

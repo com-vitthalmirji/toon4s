@@ -4,7 +4,7 @@ import java.io.Writer
 
 import scala.util.Try
 
-import io.toonformat.toon4s.error.{DecodeError, EncodeError}
+import io.toonformat.toon4s.error.{DecodeError, EncodeError, MessageText}
 import io.toonformat.toon4s.json.SimpleJson
 import io.toonformat.toon4s.util.EitherUtils._
 
@@ -53,7 +53,9 @@ object JToon4s {
    */
   def encodeJson(json: String, options: EncodeOptions): ToonResult[EncodeError, String] =
     Try(SimpleJson.parse(json, options.maxDepth))
-      .toEitherMap(t => EncodeError.Normalization(s"Invalid JSON input: ${t.getMessage}")) match {
+      .toEitherMap(t =>
+        EncodeError.Normalization(s"Invalid JSON input: ${MessageText.reasonOf(t)}")
+      ) match {
     case Right(value) => encode(value, options)
     case Left(err)    => ToonResult.failure(err)
     }

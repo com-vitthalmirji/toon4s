@@ -6,7 +6,7 @@ import java.io.Writer
 import scala.util.Try
 
 import io.toonformat.toon4s.encode.Encoders
-import io.toonformat.toon4s.error.EncodeError
+import io.toonformat.toon4s.error.{EncodeError, MessageText}
 
 private[toon4s] object Encoding {
 
@@ -68,7 +68,7 @@ private[toon4s] object Encoding {
   private def safely[A](value: => A): EncodeResult[A] =
     Try(value).toEither.left.map {
       case error: EncodeError => error
-      case error              => EncodeError.Normalization(error.getMessage)
+      case other              => EncodeError.Normalization(MessageText.reasonOf(other))
     }
 
 }
