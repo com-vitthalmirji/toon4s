@@ -315,9 +315,19 @@ object ArrayHeaderParser {
   def parseBracketSegment(
       seg: String,
       defaultDelim: Delimiter,
-      isStrict: Boolean = false,
   ): (Int, Delimiter) =
     readBracketSegment(seg, defaultDelim).fold(malformed, identity)
+
+  @deprecated(
+    "isStrict has no effect on bracket parsing; use parseBracketSegment(seg, defaultDelim)",
+    "1.0",
+  )
+  def parseBracketSegment(
+      seg: String,
+      defaultDelim: Delimiter,
+      isStrict: Boolean = false,
+  ): (Int, Delimiter) =
+    parseBracketSegment(seg, defaultDelim)
 
   private def readBracketSegment(
       seg: String,

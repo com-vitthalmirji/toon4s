@@ -30,10 +30,9 @@ object Encoders {
   )
 
   def encodeTo(value: JsonValue, out: java.io.Writer, options: EncodeOptions): Unit = {
-    val folded = applyKeyFolding(value, options)
-    folded match {
+    value match {
     case JNull | JBool(_) | JNumber(_) | JString(_) =>
-      out.write(encodeRootPrimitive(folded, options.delimiter))
+      out.write(encodeRootPrimitive(value, options.delimiter))
     case JArray(values) =>
       val writer = new StreamLineWriter(options.indent, out)
       encodeArray(None, values, writer, 0, options)
@@ -44,10 +43,9 @@ object Encoders {
   }
 
   def encode(value: JsonValue, options: EncodeOptions): String = {
-    val folded = applyKeyFolding(value, options)
-    folded match {
+    value match {
     case JNull | JBool(_) | JNumber(_) | JString(_) =>
-      encodeRootPrimitive(folded, options.delimiter)
+      encodeRootPrimitive(value, options.delimiter)
     case JArray(values) =>
       val writer = new LineWriter(options.indent)
       encodeArray(None, values, writer, 0, options)
@@ -233,8 +231,6 @@ object Encoders {
       builder.result()
     }
   }
-
-  private def applyKeyFolding(value: JsonValue, options: EncodeOptions): JsonValue = value
 
   private def foldKeyIfEligible(
       key: String,
