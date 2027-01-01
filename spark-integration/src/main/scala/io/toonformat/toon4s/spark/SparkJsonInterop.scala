@@ -7,6 +7,7 @@ import scala.util.Try
 import io.toonformat.toon4s.JsonValue
 import io.toonformat.toon4s.JsonValue._
 import io.toonformat.toon4s.encode.Primitives
+import io.toonformat.toon4s.error.MessageText
 import io.toonformat.toon4s.internal.ShortestDecimal
 import io.toonformat.toon4s.spark.error.SparkToonError
 import org.apache.spark.sql.Row
@@ -139,7 +140,7 @@ object SparkJsonInterop {
     case a: Array[_]                => a.toIndexedSeq
     case l: java.util.List[_]       => l.asScala.toSeq
     case other                      =>
-      throw new IllegalArgumentException(
+      throw new RowConversionError(
         s"Unsupported array value type: ${other.getClass.getName}"
       )
     }
@@ -256,7 +257,7 @@ object SparkJsonInterop {
    *   Spark Row matching schema
    *
    * @throws java.lang.IllegalArgumentException
-   *   if json is not JObj
+   *   if json is not JObj, or a value does not fit its column
    *
    * @example
    *   {{{
@@ -273,14 +274,19 @@ object SparkJsonInterop {
   case JObj(fields) =>
     val values = schema.fields.map { field =>
       fields.get(field.name) match {
-      case Some(value) => jsonValueToTypedValue(value, field.dataType)
-      case None        => null // Missing field defaults to null
+      case Some(value) =>
+        try jsonValueToTypedValue(value, field.dataType)
+        catch {
+          case e: RowConversionError =>
+            throw new RowConversionError(s"Column '${field.name}': ${e.getMessage}")
+        }
+      case None => null // Missing field defaults to null
       }
     }
     Row.fromSeq(values.toSeq)
 
   case _ =>
-    throw new IllegalArgumentException(
+    throw new RowConversionError(
       s"Expected JObj for row conversion, got ${json.getClass.getSimpleName}"
     )
   }
@@ -329,7 +335,9 @@ object SparkJsonInterop {
 
     // ========== Temporal Type Conversions ==========
     case (JString(s), DateType) =>
-      java.sql.Date.valueOf(s)
+      Try(java.sql.Date.valueOf(s)).getOrElse {
+        throw new RowConversionError("Invalid date value")
+      }
 
     case (JString(s), TimestampType) =>
       parseTimestamp(s)
@@ -339,7 +347,9 @@ object SparkJsonInterop {
 
     // ========== Binary Conversions ==========
     case (JString(s), BinaryType) =>
-      java.util.Base64.getDecoder.decode(s)
+      Try(java.util.Base64.getDecoder.decode(s)).getOrElse {
+        throw new RowConversionError("Invalid Base64 value")
+      }
 
     // ========== Type Coercion ==========
     case (JString(s), IntegerType) =>
@@ -356,7 +366,7 @@ object SparkJsonInterop {
       case "true" | "1" | "yes" => true
       case "false" | "0" | "no" => false
       case _                    =>
-        throw new IllegalArgumentException(s"Invalid boolean value '$s'")
+        throw new RowConversionError("Invalid boolean value")
       }
 
     // ========== Fallback ==========
@@ -372,7 +382,7 @@ object SparkJsonInterop {
     Try(java.sql.Timestamp.from(java.time.Instant.parse(trimmed)))
       .orElse(Try(java.sql.Timestamp.valueOf(trimmed)))
       .orElse(Try(java.sql.Timestamp.valueOf(trimmed.replace("T", " ").stripSuffix("Z"))))
-      .get
+      .getOrElse(throw new RowConversionError("Invalid timestamp value"))
   }
 
   private def parseTimestampNtz(raw: String): java.time.LocalDateTime = {
@@ -383,22 +393,22 @@ object SparkJsonInterop {
       .orElse(
         Try(java.time.Instant.parse(trimmed).atOffset(java.time.ZoneOffset.UTC).toLocalDateTime)
       )
-      .get
+      .getOrElse(throw new RowConversionError("Invalid timestamp value"))
   }
 
   private def parseInt(raw: String): Int =
     Try(raw.trim.toInt).getOrElse {
-      throw new IllegalArgumentException(s"Invalid integer value '$raw'")
+      throw new RowConversionError("Invalid integer value")
     }
 
   private def parseLong(raw: String): Long =
     Try(raw.trim.toLong).getOrElse {
-      throw new IllegalArgumentException(s"Invalid long value '$raw'")
+      throw new RowConversionError("Invalid long value")
     }
 
   private def parseDouble(raw: String): Double =
     Try(raw.trim.toDouble).getOrElse {
-      throw new IllegalArgumentException(s"Invalid double value '$raw'")
+      throw new RowConversionError("Invalid double value")
     }
 
   private def convertMapKey(raw: String, keyType: DataType): Any = keyType match {
@@ -414,22 +424,27 @@ object SparkJsonInterop {
     case "true" | "1" | "yes" => true
     case "false" | "0" | "no" => false
     case _                    =>
-      throw new IllegalArgumentException(s"Invalid boolean map key '$raw'")
+      throw new RowConversionError("Invalid boolean map key")
     }
   case DecimalType() =>
     Try(BigDecimal(raw.trim).underlying()).getOrElse {
-      throw new IllegalArgumentException(s"Invalid decimal map key '$raw'")
+      throw new RowConversionError("Invalid decimal map key")
     }
   case DateType =>
     Try(java.sql.Date.valueOf(raw.trim)).getOrElse {
-      throw new IllegalArgumentException(s"Invalid date map key '$raw'")
+      throw new RowConversionError("Invalid date map key")
     }
   case TimestampType    => parseTimestamp(raw)
   case TimestampNTZType => parseTimestampNtz(raw)
   case other            =>
-    throw new IllegalArgumentException(
+    throw new RowConversionError(
       s"Unsupported MapType key type for decoding: ${other.simpleString}"
     )
+  }
+
+  private def reasonOf(failure: Throwable): String = failure match {
+  case error: RowConversionError => error.getMessage
+  case other                     => MessageText.reasonOf(other)
   }
 
   /**
@@ -447,7 +462,7 @@ object SparkJsonInterop {
   def rowToJsonValueSafe(row: Row, schema: StructType): Either[SparkToonError, JsonValue] = {
     Try(rowToJsonValue(row, schema)).toEither.left.map { ex =>
       SparkToonError.ConversionError(
-        s"Failed to convert Row to JsonValue: ${ex.getMessage}",
+        s"Failed to convert Row to JsonValue: ${reasonOf(ex)}",
         Some(ex),
       )
     }
@@ -460,7 +475,7 @@ object SparkJsonInterop {
   ): Either[SparkToonError, JsonValue] = {
     Try(rowToJsonValueWithFields(row, fieldsWithIndex)).toEither.left.map { ex =>
       SparkToonError.ConversionError(
-        s"Failed to convert Row to JsonValue: ${ex.getMessage}",
+        s"Failed to convert Row to JsonValue: ${reasonOf(ex)}",
         Some(ex),
       )
     }
@@ -527,10 +542,13 @@ object SparkJsonInterop {
   def jsonValueToRowSafe(json: JsonValue, schema: StructType): Either[SparkToonError, Row] = {
     Try(jsonValueToRow(json, schema)).toEither.left.map { ex =>
       SparkToonError.ConversionError(
-        s"Failed to convert JsonValue to Row: ${ex.getMessage}",
+        s"Failed to convert JsonValue to Row: ${reasonOf(ex)}",
         Some(ex),
       )
     }
   }
 
 }
+
+/** Its message follows the rule of [[io.toonformat.toon4s.error.ToonError ToonError]]. */
+final private class RowConversionError(message: String) extends IllegalArgumentException(message)

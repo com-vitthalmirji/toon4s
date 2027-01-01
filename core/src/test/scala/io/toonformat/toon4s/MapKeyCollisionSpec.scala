@@ -27,27 +27,29 @@ class MapKeyCollisionSpec extends FunSuite {
     (result, out.toString)
   }
 
-  private def assertCollision(value: Any, name: String): Unit = {
-    val error = EncodeError.Normalization(s"Two keys of a map have the same name \"$name\"")
+  private def assertCollision(value: Any): Unit = {
+    val error = EncodeError.Normalization(
+      "Two keys of a map have the same name, as the number 1 and the string \"1\" would"
+    )
     assertEquals(Toon.encode(value), Left(error), value.toString)
     assertEquals(encodeTo(value), (Left(error), ""), value.toString)
   }
 
   test("two keys with the same name are an error, in either order") {
-    maps(1 -> "number", "1" -> "text").foreach(assertCollision(_, "1"))
-    maps("1" -> "text", 1 -> "number").foreach(assertCollision(_, "1"))
-    maps("a" -> 0, true -> 1, "b" -> 2, "true" -> 3).foreach(assertCollision(_, "true"))
+    maps(1 -> "number", "1" -> "text").foreach(assertCollision)
+    maps("1" -> "text", 1 -> "number").foreach(assertCollision)
+    maps("a" -> 0, true -> 1, "b" -> 2, "true" -> 3).foreach(assertCollision)
   }
 
   test("a null key and the key \"null\" have the same name") {
-    maps((null, 1), "null" -> 2).foreach(assertCollision(_, "null"))
+    maps((null, 1), "null" -> 2).foreach(assertCollision)
   }
 
   test("a collision inside a nested value is an error too") {
     maps(1 -> "number", "1" -> "text").foreach {
       map =>
-        assertCollision(Map("outer" -> List(Map("inner" -> map))), "1")
-        assertCollision(javaMap("outer" -> Arrays.asList(javaMap("inner" -> map))), "1")
+        assertCollision(Map("outer" -> List(Map("inner" -> map))))
+        assertCollision(javaMap("outer" -> Arrays.asList(javaMap("inner" -> map))))
     }
   }
 

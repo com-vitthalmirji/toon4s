@@ -3,7 +3,7 @@ package io.toonformat.toon4s
 import scala.util.Try
 
 import io.toonformat.toon4s.decode.Decoders
-import io.toonformat.toon4s.error.DecodeError
+import io.toonformat.toon4s.error.{DecodeError, MessageText}
 
 /**
  * Main entry point for the TOON (Token-Oriented Object Notation) format.
@@ -139,7 +139,7 @@ object Toon {
   def decode(input: String, options: DecodeOptions = DecodeOptions()): DecodeResult[JsonValue] =
     Try(Decoders.decode(input, options)).toEither.left.map {
       case err: DecodeError => err
-      case other            => DecodeError.Unexpected(other.getMessage)
+      case other            => DecodeError.Unexpected(MessageText.reasonOf(other))
     }
 
   /**
@@ -238,7 +238,7 @@ object Toon {
   ): DecodeResult[JsonValue] =
     Try(Decoders.decodeFrom(in, options)).toEither.left.map {
       case err: DecodeError => err
-      case other            => DecodeError.Unexpected(other.getMessage)
+      case other            => DecodeError.Unexpected(MessageText.reasonOf(other))
     }
 
 }

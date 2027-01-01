@@ -7,6 +7,7 @@ import scala.collection.immutable.VectorMap
 import io.toonformat.toon4s.JsonValue
 import io.toonformat.toon4s.JsonValue._
 import io.toonformat.toon4s.error.DecodeError
+import io.toonformat.toon4s.error.MessageText.kindOf
 
 private[decode] object PathExpander {
 
@@ -61,7 +62,7 @@ private[decode] object PathExpander {
           val before = expanded.getOrElse(fields.takeWhile(_._1 != key))
           val after =
             if (quoted) before.updated(name, newValue)
-            else mergeSegments(before, path.getOrElse(Vector(name)), newValue, strict, name)
+            else mergeSegments(before, path.getOrElse(Vector(name)), newValue, strict)
           loop(Some(after))
         }
       }
@@ -98,22 +99,21 @@ private[decode] object PathExpander {
       segments: Vector[String],
       value: JsonValue,
       strict: Boolean,
-      pathKey: String,
   ): VectorMap[String, JsonValue] = segments match {
   case head +: tail if tail.isEmpty =>
-    mergeLeaf(acc, head, value, strict, pathKey)
+    mergeLeaf(acc, head, value, strict)
   case head +: tail =>
     val child: VectorMap[String, JsonValue] = acc.get(head) match {
     case Some(JObj(obj)) => obj
     case Some(existing)  =>
       if (strict)
         throw DecodeError.Syntax(
-          s"Path expansion conflict at '$head' (existing=${typeName(existing)}, incoming=object) while expanding '$pathKey'"
+          s"Path expansion conflict (existing=${kindOf(existing)}, incoming=object)"
         )
       else VectorMap.empty
     case None => VectorMap.empty
     }
-    val mergedChild = mergeSegments(child, tail, value, strict, pathKey)
+    val mergedChild = mergeSegments(child, tail, value, strict)
     acc.updated(head, JObj(mergedChild))
   case _ => acc
   }
@@ -123,19 +123,18 @@ private[decode] object PathExpander {
       key: String,
       value: JsonValue,
       strict: Boolean,
-      pathKey: String,
   ): VectorMap[String, JsonValue] = {
     acc.get(key) match {
     case None                 => acc + (key -> value)
     case Some(JObj(existing)) =>
       value match {
       case JObj(incoming) =>
-        val merged = mergeObjects(existing, incoming, strict, pathKey)
+        val merged = mergeObjects(existing, incoming, strict)
         acc.updated(key, JObj(merged))
       case _ =>
         if (strict)
           throw DecodeError.Syntax(
-            s"Path expansion conflict at '$key' (existing=object, incoming=${typeName(value)}) while expanding '$pathKey'"
+            s"Path expansion conflict (existing=object, incoming=${kindOf(value)})"
           )
         else acc.updated(key, value)
       }
@@ -144,38 +143,28 @@ private[decode] object PathExpander {
       case JObj(incoming) =>
         if (strict)
           throw DecodeError.Syntax(
-            s"Path expansion conflict at '$key' (existing=${typeName(existing)}, incoming=object) while expanding '$pathKey'"
+            s"Path expansion conflict (existing=${kindOf(existing)}, incoming=object)"
           )
         else acc.updated(key, JObj(incoming))
       case _ =>
         if (strict)
           throw DecodeError.Syntax(
-            s"Path expansion conflict at '$key' (existing=${typeName(existing)}, incoming=${typeName(value)}) while expanding '$pathKey'"
+            s"Path expansion conflict (existing=${kindOf(existing)}, incoming=${kindOf(value)})"
           )
         else acc.updated(key, value)
       }
     }
   }
 
-  private def typeName(value: JsonValue): String = value match {
-  case JObj(_)    => "object"
-  case JArray(_)  => "array"
-  case JString(_) => "string"
-  case JNumber(_) => "number"
-  case JBool(_)   => "boolean"
-  case JNull      => "null"
-  }
-
   private def mergeObjects(
       left: VectorMap[String, JsonValue],
       right: VectorMap[String, JsonValue],
       strict: Boolean,
-      pathKey: String,
   ): VectorMap[String, JsonValue] = {
     var acc = left
     right.foreach {
       case (k, v) =>
-        acc = mergeSegments(acc, Vector(k), v, strict, pathKey)
+        acc = mergeSegments(acc, Vector(k), v, strict)
     }
     acc
   }

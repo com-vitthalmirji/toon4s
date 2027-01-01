@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 
 import io.toonformat.toon4s._
+import io.toonformat.toon4s.error.MessageText
 import io.toonformat.toon4s.json.SimpleJson
 import io.toonformat.toon4s.util.EitherUtils._
 import scopt.{OEffect, OParser}
@@ -128,7 +129,7 @@ object Main {
       jsonInput <- readUtf8(config.input)
       scalaValue <- scala.util
         .Try(SimpleJson.toScala(SimpleJson.parse(jsonInput)))
-        .toEitherMap(t => s"Invalid JSON input: ${t.getMessage}")
+        .toEitherMap(t => s"Invalid JSON input: ${MessageText.reasonOf(t)}")
       base = EncodeOptions(
         indent = config.indent,
         delimiter = config.delimiter,

@@ -163,8 +163,8 @@ object SimpleJson {
         val newIndex = consumeLiteral(input, index, "null")
         (JNull, newIndex)
       case ch if ch == '-' || isDigit(ch) => parseNumber(input, index)
-      case other                          =>
-        throw JsonParseException(s"Unexpected character '$other' at position $index")
+      case _                              =>
+        throw JsonParseException(s"Unexpected character at position $index")
       }
     }
 
@@ -197,10 +197,10 @@ object SimpleJson {
             val hex = input.substring(idx + 2, idx + 6)
             // parseInt alone would take a sign: "+123" is not four hex digits
             if (!hex.forall(isHexDigit)) {
-              throw JsonParseException(s"Invalid unicode escape at position $idx: \\u$hex")
+              throw JsonParseException(s"Invalid unicode escape at position $idx")
             }
             (Integer.parseInt(hex, 16).toChar, 6)
-          case other => throw JsonParseException(s"Invalid escape sequence: \\$other")
+          case _ => throw JsonParseException(s"Invalid escape sequence at position $idx")
           }
           parseChars(idx + charsConsumed, builder.append(escapedChar))
         } else if (input.charAt(idx) < ' ') {
@@ -321,7 +321,7 @@ object SimpleJson {
 
       val literal = input.substring(start, afterExponent)
       val number = Try(BigDecimal(literal)).fold(
-        _ => throw JsonParseException(s"Invalid number literal: $literal"),
+        _ => throw JsonParseException(s"Invalid number literal at position $start"),
         identity,
       )
       (JNumber(number), afterExponent)
