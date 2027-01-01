@@ -28,8 +28,9 @@ Code Push → CI Tests → Auto Tag → Changelog → Release
 - Tests: runs on multiple OS (Ubuntu, macOS, Windows) and Scala versions (3.3.8, 2.13.18)
 - Scaladoc: builds API docs early to catch broken links/annotations before merging
 - Smoke tests: CLI functionality
-- Budget gate: token savings verification
-- JMH benchmarks: performance tests
+- Budget gate compares reported savings with a configured threshold. See the ledger for verification limits.
+- JMH benchmarks report fixture scores without enforcing a regression threshold.
+- Quick checks validate [evidence paths](../docs/claims.md) and publish the claim-ledger JSON artifact.
 - Merge gate: the `All checks pass` job runs unconditionally and fails the workflow if **any** upstream stage is not `success`, so GitHub never shows the merge button while CI is red or skipped
 
 **Skip**: Add `[skip ci]` or `[skip release]` to commit message

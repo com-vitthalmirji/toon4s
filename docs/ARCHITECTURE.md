@@ -129,7 +129,7 @@ flowchart TD
 
 ### Performance architecture
 
-toon4s achieves **2x performance** through systematic optimization:
+See the [evidence ledger](claims.md) for the limits of historical comparisons.
 
 **Allocation reduction**:
 
@@ -151,13 +151,6 @@ toon4s achieves **2x performance** through systematic optimization:
 - Tail-recursive iteration for large arrays
 - Stack-safe cursor navigation
 - No intermediate allocations in visitor chains
-
-**Benchmark results** (encode_object: 287 → 600 ops/ms, decode_tabular: 417 → 874 ops/ms):
-
-- P0 quick wins: 20-30% gain
-- P1 high impact: 45-70% gain
-- P2 optimizations: 4-15% additional gain
-- **Total: ~2x improvement** while maintaining functional purity
 
 ### JsonValue ADT hierarchy
 
@@ -645,7 +638,7 @@ toon4s proves you don't have to choose between **performance** and **purity**:
 
 | Traditional tradeoff         | How toon4s achieves both                                                                |
 |------------------------------|-----------------------------------------------------------------------------------------|
-| "Mutation is faster"         | **Tail recursion + accumulators** match imperative performance while staying pure       |
+| "Mutation is faster"         | **Tail recursion + accumulators** avoid recursive stack growth       |
 | "Exceptions are simpler"     | **Either + railway-oriented programming** is just as ergonomic with for-comprehensions  |
 | "ThreadLocal is convenient"  | **State threading pattern** works seamlessly with virtual threads (future-proof)        |
 | "Any/casting saves time"     | **Sealed ADTs + exhaustive matching** catch bugs at compile time (saves debugging time) |
@@ -658,7 +651,7 @@ This architecture makes toon4s ideal for:
 - **Production services** - reliability and correctness are non-negotiable
 - **Functional stacks** (Cats, ZIO, FS2) - pure functions compose without side effects
 - **Virtual thread workloads** (Project Loom) - no ThreadLocal means no memory leaks
-- **High-throughput pipelines** - ~660 ops/ms average with predictable, constant-memory streaming
+- **High-throughput pipelines** - measure the streaming path separately from tree construction
 - **Type-safe domain modeling** - sealed ADTs + derivation = compile-time guarantees
 
 **Bottom line**: toon4s is what happens when you refuse to compromise. Use it for TOON encoding, or study it to learn

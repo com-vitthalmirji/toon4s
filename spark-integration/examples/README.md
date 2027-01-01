@@ -25,16 +25,16 @@ This directory contains production-ready examples demonstrating toon4s-spark int
 
 ### Benchmark Context
 
-All examples are based on [TOON Generation Benchmark](https://github.com/vetertann/TOON-generation-benchmark) findings:
+These external results come from [TOON Generation Benchmark](https://github.com/vetertann/TOON-generation-benchmark) and do not measure these Spark examples:
 
-- ✅ **TOON wins**: Tabular data (90.5% accuracy, 22% token savings)
-- ❌ **TOON fails**: Deep hierarchies (0% one-shot accuracy)
+- Tabular benchmark (90.5% accuracy, 22% token savings)
+- Deep hierarchy benchmark (0% one-shot accuracy)
 - ⚠️ **Prompt tax**: TOON overhead > savings for small datasets (< 1KB)
 
 ## Compose with Databricks AI Functions (ai_query)
 
 toon4s does not replace platform LLM functions like Databricks `ai_query`. It composes with them:
-toon4s encodes each chunk to compact TOON (about 40% fewer tokens than JSON for tabular data),
+toon4s encodes each chunk to compact TOON,
 and `ai_query` runs the model over those chunks. Fewer tokens per call means lower cost and more
 rows per request.
 
@@ -364,11 +364,7 @@ val metrics = df.toonMetrics()
 assert(metrics.savingsPercent > 15.0, "Insufficient token savings")
 ```
 
-**Expected savings** (from benchmark):
-- ✅ Tabular data: 20-25% savings
-- ✅ Shallow nesting: 15-20% savings
-- ⚠️ Medium nesting: 10-15% savings
-- ❌ Deep nesting: 0-5% savings (use JSON)
+Choose a threshold from paired measurements on your own data. See the [evidence ledger](../../docs/claims.md).
 
 ### 4. Production Monitoring
 

@@ -36,6 +36,16 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Validate claim evidence and export the ledger
+        run: |
+          python3 scripts/test_claims.py
+          python3 scripts/claims.py > "$RUNNER_TEMP/claims.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: claim-ledger
+          path: ${{ runner.temp }}/claims.json
+          if-no-files-found: error
+
       - uses: sbt/setup-sbt@v1
 
       - uses: actions/setup-java@v4

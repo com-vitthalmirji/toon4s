@@ -5,9 +5,9 @@ tabular analytics.
 
 ## Overview
 
-The spark-integration module provides production-ready TOON encoding for Apache Spark DataFrames and Datasets. Based on
-the [TOON Generation Benchmark](https://github.com/vetertann/TOON-generation-benchmark), this integration delivers **22%
-token savings** for tabular data with intelligent safeguards for schema alignment and prompt tax optimization.
+The spark-integration module provides production-ready TOON encoding for Apache Spark DataFrames and Datasets. The [TOON Generation Benchmark](https://github.com/vetertann/TOON-generation-benchmark) evaluated
+generation tasks. Its results below are external observations. For this integration, measure the
+actual payload and prompt overhead. See the [evidence ledger](../docs/claims.md).
 
 This is an external third-party integration maintained in this repository:
 https://github.com/com-vitthalmirji/toon4s
