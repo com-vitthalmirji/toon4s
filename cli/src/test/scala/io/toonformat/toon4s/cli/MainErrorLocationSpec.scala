@@ -26,9 +26,9 @@ class MainErrorLocationSpec extends FunSuite {
     }
   }
 
-  test("a decode error includes the offending line as a snippet") {
+  test("a decode error does not quote the document") {
     val result = decode(tempFile(".toon", "key: value\n\tnested: wrong"))
-    assert(result.left.exists(_.contains("nested: wrong")), result.toString)
+    assertEquals(result, Left("2:1: Tabs are not allowed in indentation in strict mode"))
   }
 
   test("a valid document still decodes to JSON") {

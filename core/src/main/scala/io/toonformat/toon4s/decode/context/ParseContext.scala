@@ -12,26 +12,22 @@ import io.toonformat.toon4s.error.{DecodeError, ErrorLocation}
  * This case class encapsulates location information that flows through parsing operations, enabling
  * automatic error location tracking without threading location through every function.
  *
- * ==Strategy==
- * Instead of modifying every parser function signature to accept and return location, we provide
- * helper methods that catch exceptions and enrich them with location context.
+ * The parsers take the place where a text starts, and their errors have a location already. The
+ * methods here are for a check of your own, whose error has none.
  *
  * @param line
  *   Current line number (1-based)
  * @param column
  *   Current column number (1-based)
  * @param content
- *   Current line content for error snippets
+ *   Current line content
  *
  * @example
  *   {{{
  * val ctx = ParseContext(lineNumber = 5, column = 12, content = "key: value")
  *
- * // Automatic location enrichment on errors
- * ctx.withLocation {
- *   Parser.parseKeyToken(content, 0)
- * }
- * // If parseKeyToken throws DecodeError without location, it gets enriched with ctx location
+ * ctx.withLocation(throw DecodeError.Mapping("Unknown key"))
+ * // Throws: DecodeError.Mapping("Unknown key", Some(ErrorLocation(5, 12)))
  *   }}}
  */
 final case class ParseContext(
@@ -57,11 +53,9 @@ final case class ParseContext(
    *
    * @example
    *   {{{
-   * val ctx = ParseContext(5, 12, "invalid: \"unterminated)
-   * ctx.withLocation {
-   *   StringLiteralParser.parseStringLiteral("\"unterminated")
-   * }
-   * // Throws: DecodeError.Syntax("Unterminated...", Some(ErrorLocation(5, 12, ...)))
+   * val ctx = ParseContext(5, 12, "key: value")
+   * ctx.withLocation(throw DecodeError.Mapping("Unknown key"))
+   * // Throws: DecodeError.Mapping("Unknown key", Some(ErrorLocation(5, 12)))
    *   }}}
    */
   def withLocation[A](block: => A): A = {
@@ -96,11 +90,9 @@ final case class ParseContext(
    *
    * @example
    *   {{{
-   * val ctx = ParseContext(5, 12, "arr[invalid]:")
-   * ctx.catching {
-   *   ArrayHeaderParser.parseArrayHeaderLine(ctx.content, Delimiter.Comma)
-   * }
-   * // Returns: Left(DecodeError.InvalidHeader(..., Some(ErrorLocation(5, 12, ...))))
+   * val ctx = ParseContext(5, 12, "key: value")
+   * ctx.catching(throw DecodeError.Mapping("Unknown key"))
+   * // Returns: Left(DecodeError.Mapping("Unknown key", Some(ErrorLocation(5, 12))))
    *   }}}
    */
   def catching[A](block: => A): Either[DecodeError, A] = {
@@ -131,7 +123,7 @@ final case class ParseContext(
    *   ErrorLocation with this context's information
    */
   def toErrorLocation: ErrorLocation =
-    ErrorLocation(line, column, content)
+    ErrorLocation(line, column)
 
   /**
    * Create new context with updated column.

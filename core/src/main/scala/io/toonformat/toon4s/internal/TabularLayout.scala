@@ -7,7 +7,7 @@ import scala.collection.immutable.VectorMap
 import io.toonformat.toon4s.JsonValue._
 import io.toonformat.toon4s.decode.parsers.ArrayHeaderInfo
 import io.toonformat.toon4s.encode.Primitives
-import io.toonformat.toon4s.error.MessageText
+import io.toonformat.toon4s.error.{ErrorLocation, MessageText}
 
 /**
  * Shared recursive tabular column layout used by encoding, decoding, and streaming paths.
@@ -37,6 +37,9 @@ final private[toon4s] case class ParsedTabularHeader(
     fields: Vector[TabularField],
     hasExplicitFields: Boolean,
 )
+
+/** The values after the colon of a header, and where they start in the document. */
+final private[toon4s] case class InlineValues(text: String, at: ErrorLocation)
 
 private[toon4s] object TabularLayout {
 

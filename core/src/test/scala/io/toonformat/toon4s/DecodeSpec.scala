@@ -302,7 +302,7 @@ class DecodeSpec extends FunSuite {
 
   test("a duplicate key is an error in strict mode, and the last value wins in lenient mode") {
     val (strict, lenient) = decodeModes("key: 1\nkey: 2")
-    val location = Some(ErrorLocation(2, 1, "key: 2"))
+    val location = Some(ErrorLocation(2, 1))
     assertEquals(
       strict,
       Left(DecodeError.Syntax("Duplicate key at the same depth", location)),
@@ -314,7 +314,10 @@ class DecodeSpec extends FunSuite {
     val (strict, lenient) = decodeModes("items[2]:\n  - a\n\n  - b")
     assertEquals(
       strict,
-      Left(DecodeError.Syntax("Blank lines inside list array are not allowed")),
+      Left(
+        DecodeError
+          .Syntax("Blank lines inside list array are not allowed", Some(ErrorLocation(3, 1)))
+      ),
     )
     assertEquals(
       lenient,

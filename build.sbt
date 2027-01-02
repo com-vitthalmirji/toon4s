@@ -129,6 +129,24 @@ lazy val core = (project in file("core"))
       ProblemFilters.exclude[DirectMissingMethodProblem](
         "io.toonformat.toon4s.json.SimpleJson#Parser.parseValue"
       ),
+      // Private methods of the parsers, which take the place of their text now
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "io.toonformat.toon4s.decode.Parser.parseTabularHeaderLine*"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "io.toonformat.toon4s.decode.parsers.ArrayHeaderParser.parseHeaderLine*"
+      ),
+      ProblemFilters.exclude[DirectMissingMethodProblem](
+        "io.toonformat.toon4s.decode.parsers.DelimitedValuesParser.parseDelimitedValues"
+      ),
+      // An error location is a line and a column, without the text of the line
+      ProblemFilters.exclude[Problem]("io.toonformat.toon4s.error.ErrorLocation*"),
+      // An error of the parser cannot be made without saying where it is, or that it is nowhere
+      ProblemFilters.exclude[Problem]("io.toonformat.toon4s.error.DecodeError*default$2"),
+      // New methods of a sealed trait, which nobody else can implement
+      ProblemFilters.exclude[ReversedMissingMethodProblem](
+        "io.toonformat.toon4s.decode.validation.ValidationPolicy.validate*"
+      ),
     ),
   )
 

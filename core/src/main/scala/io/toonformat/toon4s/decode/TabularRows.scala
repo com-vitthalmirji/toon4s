@@ -3,7 +3,7 @@ package decode
 
 import io.toonformat.toon4s.{Constants => C}
 import io.toonformat.toon4s.decode.parsers.{ArrayHeaderInfo, StringLiteralParser}
-import io.toonformat.toon4s.error.DecodeError
+import io.toonformat.toon4s.error.{DecodeError, ErrorLocation}
 
 /** Reads the rows of a table, with the same checks for [[Decoders]] and [[Streaming]]. */
 private[decode] object TabularRows {
@@ -13,16 +13,20 @@ private[decode] object TabularRows {
    *
    * @param count
    *   Number of rows read so far
+   * @param read
+   *   Splits the text of a row, which starts at the location, into its cells
    */
-  def next(
+  def next[A](
       header: ArrayHeaderInfo,
       scope: Scope,
       count: Int,
       cursor: LineCursor,
       options: DecodeOptions,
-  ): Option[Vector[String]] = scope.nextLine(cursor) match {
+  )(
+      read: (String, Delimiter, ErrorLocation) => Vector[A]
+  ): Option[Vector[A]] = scope.nextLine(cursor) match {
   case Some(line) if isRow(line.content, header.delimiter) =>
-    Validation.validateNextItem(count, header.length, "tabular rows", options)
+    Validation.validateNextItem(count, header.length, "tabular rows", line.at(0), options)
     if (count > 0)
       cursor.current.filter(_.lineNumber + 1 < line.lineNumber).foreach { previous =>
         Validation.validateNoBlankLinesInRange(
@@ -33,10 +37,16 @@ private[decode] object TabularRows {
         )(options.strictness)
       }
     cursor.advance()
-    Some(cells(line, header))
+    Some(cells(line, header, read))
   case Some(line) => Scope.reject(line, "Expected a tabular row")
   case None       =>
-    Validation.assertExpectedCount(count, header.length, "tabular rows")(options.strictness)
+    Validation
+      .assertExpectedCount(
+        count,
+        header.length,
+        "tabular rows",
+        cursor.location,
+      )(options.strictness)
     None
   }
 
@@ -47,12 +57,17 @@ private[decode] object TabularRows {
   }
 
   // The width is checked in lenient mode too: a missing cell would shift or drop values
-  private def cells(line: ParsedLine, header: ArrayHeaderInfo): Vector[String] = {
-    val values = Parser.parseDelimitedValues(line.content, header.delimiter)
+  private def cells[A](
+      line: ParsedLine,
+      header: ArrayHeaderInfo,
+      read: (String, Delimiter, ErrorLocation) => Vector[A],
+  ): Vector[A] = {
+    val at = line.at(0)
+    val values = read(line.content, header.delimiter, at)
     if (values.length != header.fields.length)
       throw DecodeError.Range(
         s"Expected ${header.fields.length} tabular row values, but got ${values.length}",
-        Some(Scope.location(line)),
+        Some(at),
       )
     values
   }

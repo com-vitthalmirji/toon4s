@@ -2,7 +2,6 @@ package io.toonformat.toon4s
 package decode
 
 import io.toonformat.toon4s.{Constants => C, DecodeOptions, Delimiter, Strictness}
-import io.toonformat.toon4s.decode.context.ParseContext
 import io.toonformat.toon4s.decode.parsers.StringLiteralParser
 import io.toonformat.toon4s.decode.validation.ValidationPolicy
 import io.toonformat.toon4s.error.{DecodeError, ErrorLocation}
@@ -28,31 +27,25 @@ private[decode] object Validation {
    *
    * @param currentDepth
    *   Current nesting level
+   * @param at
+   *   Where an error is
    * @param options
    *   Decode options containing depth limit
    */
-  def validateDepth(currentDepth: Int, options: DecodeOptions): Unit = {
-    val policy = ValidationPolicy.fromStrictness(options.strictness)
-    policy.validateDepth(currentDepth, options.maxDepth)
-  }
+  def validateDepth(currentDepth: Int, at: ErrorLocation, options: DecodeOptions): Unit =
+    validateDepth(currentDepth, Some(at), options)
 
-  /**
-   * Validate depth limit with error location context.
-   *
-   * ==Enhanced error tracking==
-   * This version enriches errors with ParseContext location information.
-   *
-   * @param currentDepth
-   *   Current nesting level
-   * @param options
-   *   Decode options containing depth limit
-   * @param ctx
-   *   Parse context for error location
-   */
-  def validateDepth(currentDepth: Int, options: DecodeOptions, ctx: ParseContext): Unit = {
-    ctx.withLocation {
-      validateDepth(currentDepth, options)
-    }
+  /** The same limit for path expansion, which works on values and has no place in the text. */
+  def validateDepth(currentDepth: Int, options: DecodeOptions): Unit =
+    validateDepth(currentDepth, None, options)
+
+  private def validateDepth(
+      currentDepth: Int,
+      at: Option[ErrorLocation],
+      options: DecodeOptions,
+  ): Unit = {
+    val policy = ValidationPolicy.fromStrictness(options.strictness)
+    policy.validateDepth(currentDepth, options.maxDepth, at)
   }
 
   /**
@@ -62,12 +55,14 @@ private[decode] object Validation {
    *
    * @param length
    *   Array length
+   * @param at
+   *   Where an error is
    * @param options
    *   Decode options containing length limit
    */
-  def validateArrayLength(length: Int, options: DecodeOptions): Unit = {
+  def validateArrayLength(length: Int, at: ErrorLocation, options: DecodeOptions): Unit = {
     val policy = ValidationPolicy.fromStrictness(options.strictness)
-    policy.validateArrayLength(length, options.maxArrayLength)
+    policy.validateArrayLength(length, options.maxArrayLength, Some(at))
   }
 
   /**
@@ -76,24 +71,8 @@ private[decode] object Validation {
    * Only strict mode can reject an array by its header. In lenient mode the declared length is just
    * a hint, and [[validateNextItem]] checks the items instead.
    */
-  def validateDeclaredLength(length: Int, options: DecodeOptions): Unit =
-    if (options.strictness == Strictness.Strict) validateArrayLength(length, options)
-
-  /**
-   * Validate array length limit with error location context.
-   *
-   * @param length
-   *   Array length
-   * @param options
-   *   Decode options containing length limit
-   * @param ctx
-   *   Parse context for error location
-   */
-  def validateArrayLength(length: Int, options: DecodeOptions, ctx: ParseContext): Unit = {
-    ctx.withLocation {
-      validateArrayLength(length, options)
-    }
-  }
+  def validateDeclaredLength(length: Int, at: ErrorLocation, options: DecodeOptions): Unit =
+    if (options.strictness == Strictness.Strict) validateArrayLength(length, at, options)
 
   /**
    * Validate string length limit to prevent memory exhaustion.
@@ -102,28 +81,14 @@ private[decode] object Validation {
    *
    * @param length
    *   String length
+   * @param at
+   *   Where an error is
    * @param options
    *   Decode options containing length limit
    */
-  def validateStringLength(length: Int, options: DecodeOptions): Unit = {
+  def validateStringLength(length: Int, at: ErrorLocation, options: DecodeOptions): Unit = {
     val policy = ValidationPolicy.fromStrictness(options.strictness)
-    policy.validateStringLength(length, options.maxStringLength)
-  }
-
-  /**
-   * Validate string length limit with error location context.
-   *
-   * @param length
-   *   String length
-   * @param options
-   *   Decode options containing length limit
-   * @param ctx
-   *   Parse context for error location
-   */
-  def validateStringLength(length: Int, options: DecodeOptions, ctx: ParseContext): Unit = {
-    ctx.withLocation {
-      validateStringLength(length, options)
-    }
+    policy.validateStringLength(length, options.maxStringLength, Some(at))
   }
 
   /**
@@ -139,6 +104,8 @@ private[decode] object Validation {
    *   Expected count
    * @param itemType
    *   Description of items
+   * @param at
+   *   Where an error is
    * @param strictness
    *   Strictness mode
    */
@@ -146,9 +113,10 @@ private[decode] object Validation {
       actual: Int,
       expected: Int,
       itemType: String,
+      at: ErrorLocation,
   )(implicit strictness: Strictness): Unit = {
     val policy = ValidationPolicy.fromStrictness(strictness)
-    try policy.validateArrayCount(actual, expected, itemType)
+    try policy.validateArrayCount(actual, expected, itemType, Some(at))
     catch { case e: DecodeError => throw CountError(expected, actual, e) }
   }
 
@@ -165,6 +133,8 @@ private[decode] object Validation {
    *   Declared length
    * @param itemType
    *   Description of item type (e.g., "tabular rows")
+   * @param at
+   *   Where the item is
    * @param options
    *   Decode options containing strictness and length limit
    */
@@ -172,16 +142,17 @@ private[decode] object Validation {
       count: Int,
       declared: Int,
       itemType: String,
+      at: ErrorLocation,
       options: DecodeOptions,
   ): Unit = {
     val policy = ValidationPolicy.fromStrictness(options.strictness)
-    try policy.validateNoExtraItems(count >= declared, declared, itemType)
+    try policy.validateNoExtraItems(count >= declared, declared, itemType, Some(at))
     catch { case e: DecodeError => throw CountError(declared, count + 1, e) }
-    policy.validateArrayLength(count + 1, options.maxArrayLength)
+    policy.validateArrayLength(count + 1, options.maxArrayLength, Some(at))
   }
 
   /**
-   * Validate that no blank lines exist in a range.
+   * Validate that no blank lines exist in a range. An error is at the first one.
    *
    * @param startLine
    *   Start of range (exclusive)
@@ -200,18 +171,21 @@ private[decode] object Validation {
       blankLines: Vector[BlankLine],
       context: String,
   )(implicit strictness: Strictness): Unit = {
-    val hasBlankLines = blankLines.exists {
-      blank => blank.lineNumber > startLine && blank.lineNumber < endLine
-    }
-
     val policy = ValidationPolicy.fromStrictness(strictness)
-    policy.validateNoBlankLines(hasBlankLines, context)
+    blankLines
+      .find(blank => blank.lineNumber > startLine && blank.lineNumber < endLine)
+      .foreach(blank =>
+        policy.validateNoBlankLines(hasBlankLines = true, context, Some(blank.location))
+      )
   }
 
   /** Validate tabular row width against expected leaf count in both strict and lenient modes. */
-  def validateTabularRowWidth(actual: Int, expected: Int): Unit =
+  def validateTabularRowWidth(actual: Int, expected: Int, at: ErrorLocation): Unit =
     if (actual != expected)
-      throw DecodeError.Range(s"Expected $expected tabular row values, but found $actual")
+      throw DecodeError.Range(
+        s"Expected $expected tabular row values, but found $actual",
+        Some(at),
+      )
 
   /** A line at row depth is a row unless an unquoted colon comes before the first delimiter. */
   def isDataRow(content: String, delimiter: Delimiter): Boolean = {

@@ -4,6 +4,7 @@ package parsers
 
 import io.toonformat.toon4s.{Constants => C}
 import io.toonformat.toon4s.JsonValue
+import io.toonformat.toon4s.error.ErrorLocation
 
 /**
  * Parser for primitive values (strings, numbers, booleans, null).
@@ -52,7 +53,11 @@ object PrimitiveParser {
    * parsePrimitiveToken("text")      // JString("text")
    *   }}}
    */
-  def parsePrimitiveToken(token: String): JsonValue = {
+  def parsePrimitiveToken(token: String): JsonValue =
+    parsePrimitiveToken(token, ErrorLocation.Start)
+
+  /** As above, for a token that starts at `at`. */
+  private[decode] def parsePrimitiveToken(token: String, at: ErrorLocation): JsonValue = {
     val trimmed = Token.trim(token)
 
     // Empty string case
@@ -60,7 +65,7 @@ object PrimitiveParser {
 
     // Quoted string case
     else if (trimmed.headOption.contains('"'))
-      JsonValue.JString(StringLiteralParser.parseStringLiteral(trimmed))
+      JsonValue.JString(StringLiteralParser.parseStringLiteral(token, at))
 
     // Boolean/null literal case
     else if (isBooleanOrNullLiteral(trimmed))

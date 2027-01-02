@@ -12,7 +12,7 @@ import io.toonformat.toon4s.error.{DecodeError, ErrorLocation}
  * the numbers.
  *
  * @param header
- *   The line with the header, once the decoder has added it
+ *   Where the header starts, once the decoder has added it
  */
 final private[decode] case class CountError(
     declared: Int,

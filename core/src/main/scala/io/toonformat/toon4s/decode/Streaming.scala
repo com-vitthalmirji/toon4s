@@ -5,8 +5,13 @@ import scala.util.Try
 
 import io.toonformat.toon4s._
 import io.toonformat.toon4s.{Constants => C}
-import io.toonformat.toon4s.decode.parsers.{ArrayHeaderInfo, Token}
-import io.toonformat.toon4s.error.{DecodeError, MessageText}
+import io.toonformat.toon4s.decode.parsers.{
+  ArrayHeaderInfo,
+  ArrayHeaderParser,
+  DelimitedValuesParser,
+  Token,
+}
+import io.toonformat.toon4s.error.{DecodeError, ErrorLocation, MessageText}
 
 /**
  * Experimental streaming helpers for tabular arrays, implemented with total, tail-recursive
@@ -69,7 +74,7 @@ object Streaming {
         case Left(err) => Left(err)
         }
       case Some((header, rows)) =>
-        attempt(TabularRows.next(header, rows, count, cursor, options)) match {
+        attempt(TabularRows.next(header, rows, count, cursor, options)(readCells)) match {
         case Right(Some(values)) =>
           onRow(header, values)
           loop(cursor, table, count + 1)
@@ -83,22 +88,26 @@ object Streaming {
       .flatMap(scan => loop(new LineCursor(scan.lines, scan.blanks), None, 0))
   }
 
+  private def readCells(row: String, delimiter: Delimiter, at: ErrorLocation): Vector[String] =
+    DelimitedValuesParser.parseDelimitedValues(row, delimiter, None, at)
+
   /** Reads one line outside a table, and returns the table it opens, if any. */
   private def readLine(cursor: LineCursor, options: DecodeOptions): Option[Table] = {
     val isRoot = cursor.current.isEmpty
     cursor.next().flatMap { line =>
       // A field on a hyphen line is one level deeper than the hyphen
-      val (content, depth) =
+      val (start, depth) =
         if (line.content.startsWith(C.ListItemPrefix))
-          (Token.trim(line.content.substring(C.ListItemPrefix.length)), line.depth + 1)
-        else (line.content, line.depth)
-      Parser
-        .parseArrayHeaderLine(content, Delimiter.Comma, options.strictness == Strictness.Strict)
-        .collect { case (header, _) if header.fields.nonEmpty => header }
+          (Token.skipSpaces(line.content, C.ListItemPrefix.length), line.depth + 1)
+        else (0, line.depth)
+      val isStrict = options.strictness == Strictness.Strict
+      ArrayHeaderParser
+        .parseHeaderLine(line.content.substring(start), Delimiter.Comma, isStrict, line.at(start))
+        .collect { case (header, _) if header.info.fields.nonEmpty => header.info }
         .map { header =>
           if (header.key.isEmpty && !isRoot)
             Scope.reject(line, "Only the root table can go without a key")
-          Validation.validateDeclaredLength(header.length, options)
+          Validation.validateDeclaredLength(header.length, line.at(start), options)
           (header, Scope.open(cursor, depth + 1, options))
         }
     }

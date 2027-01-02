@@ -25,7 +25,7 @@ object RowCheck {
    * @param actual
    *   Number of rows that are there. The last one does not count if the text ends inside it
    * @param header
-   *   The line with the header
+   *   Where the header starts
    */
   final case class Mismatch(declared: Int, actual: Int, header: ErrorLocation) extends RowCheck {
 

@@ -108,7 +108,8 @@ private[decode] object PathExpander {
     case Some(existing)  =>
       if (strict)
         throw DecodeError.Syntax(
-          s"Path expansion conflict (existing=${kindOf(existing)}, incoming=object)"
+          s"Path expansion conflict (existing=${kindOf(existing)}, incoming=object)",
+          None,
         )
       else VectorMap.empty
     case None => VectorMap.empty
@@ -134,7 +135,8 @@ private[decode] object PathExpander {
       case _ =>
         if (strict)
           throw DecodeError.Syntax(
-            s"Path expansion conflict (existing=object, incoming=${kindOf(value)})"
+            s"Path expansion conflict (existing=object, incoming=${kindOf(value)})",
+            None,
           )
         else acc.updated(key, value)
       }
@@ -143,13 +145,15 @@ private[decode] object PathExpander {
       case JObj(incoming) =>
         if (strict)
           throw DecodeError.Syntax(
-            s"Path expansion conflict (existing=${kindOf(existing)}, incoming=object)"
+            s"Path expansion conflict (existing=${kindOf(existing)}, incoming=object)",
+            None,
           )
         else acc.updated(key, JObj(incoming))
       case _ =>
         if (strict)
           throw DecodeError.Syntax(
-            s"Path expansion conflict (existing=${kindOf(existing)}, incoming=${kindOf(value)})"
+            s"Path expansion conflict (existing=${kindOf(existing)}, incoming=${kindOf(value)})",
+            None,
           )
         else acc.updated(key, value)
       }

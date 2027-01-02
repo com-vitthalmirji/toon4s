@@ -32,7 +32,6 @@ class ErrorMessageSourceSpec extends FunSuite {
     "ArrayHeaderParser.scala" -> Set("name", "groupName"),
     "TabularLayout.scala" -> Set("name"),
     // counts, limits and positions
-    "ImmutableDecoders.scala" -> Set("cursor.position"),
     "DelimitedValuesParser.scala" -> Set("limit"),
     "Nesting.scala" -> Set("limit"),
     "Scanner.scala" -> Set("indentSize", "spaces", "UnicodeText.codeUnit(raw, unpaired)"),

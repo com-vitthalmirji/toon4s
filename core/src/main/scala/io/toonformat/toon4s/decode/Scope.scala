@@ -1,7 +1,7 @@
 package io.toonformat.toon4s
 package decode
 
-import io.toonformat.toon4s.error.{DecodeError, ErrorLocation}
+import io.toonformat.toon4s.error.DecodeError
 
 /**
  * The lines that belong to an object, a list or a table.
@@ -40,9 +40,6 @@ private[decode] object Scope {
     }
 
   def reject(line: ParsedLine, message: String): Nothing =
-    throw DecodeError.Syntax(message, Some(location(line)))
-
-  def location(line: ParsedLine): ErrorLocation =
-    ErrorLocation(line.lineNumber, line.indent + 1, line.raw)
+    throw DecodeError.Syntax(message, Some(line.at(0)))
 
 }

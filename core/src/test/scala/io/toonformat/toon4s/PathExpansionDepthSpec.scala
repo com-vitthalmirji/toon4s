@@ -6,7 +6,7 @@ import scala.collection.immutable.VectorMap
 import scala.concurrent.{ExecutionContext, Future}
 
 import io.toonformat.toon4s.JsonValue._
-import io.toonformat.toon4s.error.DecodeError
+import io.toonformat.toon4s.error.{DecodeError, ErrorLocation}
 import munit.FunSuite
 
 /** A dotted key makes nested objects, so `maxDepth` has to limit it as it limits nested lines. */
@@ -19,8 +19,9 @@ class PathExpansionDepthSpec extends FunSuite {
 
   private def dotted(segments: Int): String = List.fill(segments)("a").mkString(".")
 
-  private def tooDeep(limit: Int) =
-    Left(DecodeError.Range(s"Exceeded maximum nesting depth of $limit"))
+  // Path expansion works on values, so its error has no place in the text
+  private def tooDeep(limit: Int, at: Option[ErrorLocation] = None) =
+    Left(DecodeError.Range(s"Exceeded maximum nesting depth of $limit", at))
 
   private def decode(input: String, options: DecodeOptions) = {
     val result = Toon.decode(input, options)
@@ -38,7 +39,8 @@ class PathExpansionDepthSpec extends FunSuite {
     assertEquals(decode(s"${dotted(5)}: 1", options(3)), tooDeep(3))
     val lines = (indent: Int) => "  " * indent
     val asLines = (0 until 5).map(i => s"${lines(i)}a:${if (i == 4) " 1" else ""}")
-    assertEquals(decode(asLines.mkString("\n"), options(3)), tooDeep(3))
+    val fifthLine = Some(ErrorLocation(5, 9))
+    assertEquals(decode(asLines.mkString("\n"), options(3)), tooDeep(3, fifthLine))
     assertEquals(decode(asLines.mkString("\n"), options(4)), Right(nested(5, one)))
   }
 
