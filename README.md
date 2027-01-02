@@ -11,7 +11,7 @@
 `toon4s` is the idiomatic Scala implementation
 of [Token-Oriented Object Notation (TOON)](https://github.com/toon-format/spec),
 a compact, LLM-friendly data format that blends YAML-style indentation with CSV-like tabular efficiency.
-**Save 30-60% on LLM token costs** while maintaining full JSON compatibility.
+Compare prompt sizes with your own tokenizer using `--stats`.
 
 **What makes `toon4s` different**: Most libraries prioritize features over architecture.
 
@@ -26,7 +26,7 @@ a compact, LLM-friendly data format that blends YAML-style indentation with CSV-
 - **Railway-oriented programming**: For-comprehension error handling, no exceptions in happy paths, composable with
   Cats/ZIO/FS2
 
-> **Example**: `{ "tags": ["jazz","chill","lofi"] }` → `tags[3]: jazz,chill,lofi` (40-60% token savings)
+> **Example**: `{ "tags": ["jazz","chill","lofi"] }` → `tags[3]: jazz,chill,lofi`
 
 ---
 
@@ -60,7 +60,7 @@ a compact, LLM-friendly data format that blends YAML-style indentation with CSV-
 | **Zero-overhead visitors** | Composable visitor pattern for streaming + transformations in single pass; includes JSON repair for LLM output. Universal `TreeWalker` adapters for Jackson/Circe/Play JSON. | Apache Spark workloads: repair + filter + encode 1M rows with O(d) memory; encode Jackson JsonNode→TOON or decode TOON→JsonNode without `JsonValue` intermediate. |
 | **Zero‑dep core**          | Core library has zero dependencies beyond Scala stdlib; CLI uses only `scopt` + `jtokkit`.                                                                                   | Tiny footprint (<100KB), simpler audits, no transitive dependency hell.                                                                                           |
 | **Strictness profiles**    | `Strict` (spec-compliant) vs `Lenient` (error-tolerant) modes with validation policies.                                                                                      | Safer ingestion of LLM outputs and human-edited data; configurable validation.                                                                                    |
-| **CLI with budgets**       | Built-in `--stats` (token counts), `--optimize` (delimiter selection); cross-platform.                                                                                       | Track token savings in CI/CD; pick optimal delimiter for your data shape.                                                                                         |
+| **CLI with budgets**       | Built-in `--stats` (token counts), `--optimize` (delimiter selection); cross-platform.                                                                                       | Compare token counts for your own payloads.                                                                                                                      |
 | **Virtual thread ready**   | No ThreadLocal usage; compatible with Java 21+ Project Loom virtual threads.                                                                                                 | Future-proof for modern JVM concurrency; scales to millions of concurrent tasks.                                                                                  |
 | **Production hardened**    | 500+ passing tests; property-based testing; strict mode validation; security limits.                                                                                         | Battle-tested edge cases; prevents DoS via depth/length limits; safe for production.                                                                              |
 
@@ -114,8 +114,6 @@ scala-cli:
 ```scala
 //> using dep com.vitthalmirji::toon4s-core:0.9.1
 ```
-
-<img src="docs/images/toon4s-usp.svg"  alt="USP"/>
 
 ---
 
@@ -330,7 +328,7 @@ Toon.checkRows(answer) match {
 `Mismatch` also has `firstMissing`, the number of the first missing row. The last row that is there may be cut too, so
 ask for that one again as well. `Toon.decode` in strict mode finds the same texts, but gives only an error.
 
-What it finds: a table of 50 rows, cut at each of its 650 positions, is found in 625 cases. The other 25 cuts are inside
+In a [50-row fixture](docs/row-check-run.md), the check detected 625 of 650 possible cuts. The other 25 cuts are inside
 the header line or inside the last value, where the rest is still valid TOON. It does not find a row whose values are wrong,
 or rows that are gone together with their header.
 
@@ -408,8 +406,7 @@ Why another TOON for JVM/Scala?
 - Ergonomics: native Scala APIs and derivation reduce boilerplate versus Java/TS bindings in Scala codebases.
 - Footprint: zero-dep core minimizes transitive risk compared to libraries built atop general JSON stacks.
 - Streaming: visitors let you validate/model-check row counts without paying for full tree allocation.
-- Parity: same token savings as JToon/toon because the format drives savings, not the implementation.
-- Throughput: competitive decode throughput (see JMH); encode throughput is solid and easy to reason about.
+- Benchmarks: see the [evidence ledger](docs/claims.md) for results and limitations.
 
 See
 also: [Encoding model](./SCALA-TOON-SPECIFICATION.md#encoding-model), [JsonValue ADT](./SCALA-TOON-SPECIFICATION.md#representation-jsonvalue-adt)
@@ -507,68 +504,27 @@ See also: [Encoding rules](./SCALA-TOON-SPECIFICATION.md#encoding-rules)
 
 ## Benchmarks at a glance
 
-Be honest: token savings depend on your data. From our runs and community reports:
+The [evidence ledger](docs/claims.md) records historical figures and the limits of each run.
+JMH reports throughput on fixed fixtures. The CI summary does not enforce a performance threshold.
+For a comparison, keep the inputs, hardware, JVM and warmup policy fixed and save both runs.
 
-- Typical savings: **30-60% vs formatted JSON** when arrays are uniform and values are short strings/numbers.
-- Small example: `{ "tags": ["jazz","chill","lofi"] }` → `tags[3]: jazz,chill,lofi` saved ~40-60% tokens across common
-  GPT tokenizers.
-- Deeply nested, irregular objects: savings narrow; sometimes JSON ties or wins. Measure in CI with `--stats`.
-- Retrieval accuracy: some reports show JSON ≈ 70% vs TOON ≈ 65% on certain tasks. If accuracy matters more than cost,
-  validate on your prompts.
-
-Use the CLI or the benchmark runner to measure your payloads:
-
+```bash
+sbt jmhDev   # quick check
+sbt jmhFull  # longer run
 ```
-# Option A: CLI (quick)
+
+To compare token counts, use the tokenizer for your model. Include prompt instructions in your
+evaluation and check accuracy separately. Nested or irregular data can cost more in TOON.
+
+```bash
 toon4s-cli --encode payload.json --stats --tokenizer o200k -o payload.toon
-
-# Option B: JMH runner (reproducible set)
-sbt jmhDev # quick JMH runs
-sbt jmhFull # heavy JMH runs
 ```
-
-Throughput (JMH heavy, macOS M‑series, Java 21.0.9, Temurin OpenJDK; 5 warmup iterations × 2s, 5 measurement
-iterations × 2s):
-
-```
-Benchmark                          Mode  Cnt     Score   Error   Units
-EncodeDecodeBench.decode_list     thrpt    5   784.240 ± 3.439  ops/ms
-EncodeDecodeBench.decode_nested   thrpt    5   570.729 ± 0.844  ops/ms
-EncodeDecodeBench.decode_tabular  thrpt    5   874.285 ± 3.410  ops/ms
-EncodeDecodeBench.encode_object   thrpt    5   600.403 ± 1.240  ops/ms
-```
-
-*Latest results with PR #42, #43 & #44 optimizations (2025-12-10)*
-*Represents ~2x performance improvement over PR #43 baseline through systematic hot-path optimization*
-
-**Performance highlights:**
-
-- **Tabular decoding**: ~874 ops/ms - optimized for CSV-like structures
-- **List decoding**: ~784 ops/ms - fast array processing
-- **Nested decoding**: ~571 ops/ms - efficient for deep object hierarchies
-- **Object encoding**: ~600 ops/ms - consistent encoding performance
-
-Note: numbers vary by JVM/OS/data shape. Run your own payloads with JMH for apples‑to‑apples comparison.
 
 ### Where we stand vs JToon / toon
 
-- Token savings: format‑driven and therefore similar across implementations. Expect ~30-60% on uniform/tabular data.
-  Example: `{ "tags": ["jazz","chill","lofi"] }` → `tags[3]: jazz,chill,lofi`.
-- Accuracy: prompt‑ and data‑dependent. Community reports: JSON ≈ 70%, TOON ≈ 65% on some tasks. Measure on your prompts
-  before switching.
-- Throughput: toon4s encode throughput is on par with JToon on small/mid shapes (JMH: ~520 ops/ms). Decoding is
-  implemented and fast in toon4s (tabular ~838 ops/ms, list ~745 ops/ms, nested ~538 ops/ms). If/when JToon adds
-  decoding, compare like‑for‑like.
 - Scala ergonomics: typed derivation (3.x), typeclasses (2.13), sealed ADTs, VectorMap ordering, streaming visitors,
   zero‑dep core.
-- Guidance: use toon (TS) for Node stacks, JToon for Java codebases, toon4s for JVM. Token savings are equivalent;
-  choose by ecosystem fit.
-
-<img src="docs/images/toon4s-compare.svg" alt="Comparison: toon vs JToon vs toon4s" width="820" />
-
-Savings are model/tokenizer-sensitive; treat ranges as guidance, not guarantees.
-
-See also: [Token benchmarks](./SCALA-TOON-SPECIFICATION.md#token-benchmarks)
+- Choose the implementation that fits your runtime and test it on representative data.
 
 ---
 
@@ -618,8 +574,7 @@ These are conscious design decisions:
   `+/-Infinity` normalize to `null` (spec section 3). In the Spark integration the schema-aware decode path is lossless
   and large integers round-trip exactly.
 
-- **No mutation**: Immutability with tailrec. Trade: ~20% throughput decrease. Gain: **zero race conditions, zero hidden
-  state, composable functions**.
+- **Immutability**: Measure the allocation cost on your workload.
 
 - **No external dependencies (core)**: Zero deps means you can't use Jackson/Circe codecs directly. Trade: manual
   integration. Gain: **491KB JAR, zero CVEs, zero conflicts**.

@@ -135,9 +135,9 @@ toon4s implements the TOON spec with pure functional programming principles:
 
 ### Performance with purity
 
-toon4s achieves **2x performance improvement** while maintaining functional purity:
+These techniques do not imply a specific [speedup](docs/claims.md).
 
-**Zero-allocation patterns**:
+**Allocation patterns**:
 - Pre-allocated `StringBuilder` capacity based on estimated output size
 - Single-pass string processing (combined quote-finding + unescaping)
 - Cached common patterns (array headers for lengths 0-10)
