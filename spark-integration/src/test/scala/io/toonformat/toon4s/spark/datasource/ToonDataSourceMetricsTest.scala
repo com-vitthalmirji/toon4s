@@ -96,7 +96,7 @@ class ToonDataSourceMetricsTest extends SparkTestSuite {
       assertEquals(write("TOON bytes written"), totalBytes(files))
       assert(files.size >= 3)
       val read = queryMetrics(readNames) {
-        val docs = s.read.format("toon").option("path", output.toString).load().collect()
+        val docs = s.read.format("toon").option("path", output.toString).load().take(files.size + 1)
         assertEquals(docs.length, files.size)
       }
       assertEquals(read("TOON rows read"), files.size.toLong)
@@ -125,7 +125,7 @@ class ToonDataSourceMetricsTest extends SparkTestSuite {
       }
       Files.write(dir.resolve(".ignored.toon"), "ignore".getBytes(UTF_8))
       val result = queryMetrics(readNames) {
-        val rows = spark.read.format("toon").option("path", dir.toString).load().collect()
+        val rows = spark.read.format("toon").option("path", dir.toString).load().take(2)
         assertEquals(rows.length, 1)
         assertEquals(rows.head.getString(0), "thing: café🙂\nname: 日本")
       }
