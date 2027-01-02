@@ -1,0 +1,18 @@
+{
+  "TOON4S_COMMIT_FAILURE": {
+    "message": ["<reason>"],
+    "sqlState": "58000"
+  },
+  "TOON4S_INVALID_ENCODING": {
+    "message": ["TOON file is not valid UTF-8: <path>"],
+    "sqlState": "22021"
+  },
+  "TOON4S_INVALID_OPTION": {
+    "message": ["Option '<option>' is invalid for format(\"toon\"): <reason>"],
+    "sqlState": "22023"
+  },
+  "TOON4S_MISSING_OPTION": {
+    "message": ["Option '<option>' is required for format(\"toon\")"],
+    "sqlState": "22023"
+  }
+}
