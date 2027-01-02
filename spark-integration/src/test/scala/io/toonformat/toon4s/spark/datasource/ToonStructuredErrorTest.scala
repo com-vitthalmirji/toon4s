@@ -69,7 +69,7 @@ class ToonStructuredErrorTest extends SparkTestSuite {
     Using.resource(TempDirectory(Files.createTempDirectory("toon-structured-test").toFile)) { dir =>
       val bad = Files.write(dir.file.toPath.resolve("bad.toon"), Array[Byte](0x61, -1))
       val thrown = intercept[Exception] {
-        spark.read.format("toon").load(bad.toString).collect()
+        spark.read.format("toon").load(bad.toString).take(1)
       }
       val error = Iterator.iterate[Throwable](thrown)(_.getCause)
         .takeWhile(_ != null)
@@ -92,7 +92,7 @@ class ToonStructuredErrorTest extends SparkTestSuite {
       val file =
         Files.write(dir.file.toPath.resolve("raw.toon"), text.getBytes(StandardCharsets.UTF_8))
       assertEquals(
-        spark.read.format("toon").load(file.toString).collect().map(_.getString(0)).toList,
+        spark.read.format("toon").load(file.toString).take(2).map(_.getString(0)).toList,
         List(text),
       )
     }
