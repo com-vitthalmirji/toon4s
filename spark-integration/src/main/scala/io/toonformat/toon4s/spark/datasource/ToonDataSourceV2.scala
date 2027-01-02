@@ -9,8 +9,8 @@ import scala.jdk.CollectionConverters._
 import scala.util.{Try, Using}
 
 import io.toonformat.toon4s.{EncodeOptions, Toon}
-import io.toonformat.toon4s.JsonValue
 import io.toonformat.toon4s.JsonValue.{JArray, JObj}
+import io.toonformat.toon4s.encode.Encoders
 import io.toonformat.toon4s.spark.SparkJsonInterop
 import org.apache.hadoop.conf.Configuration
 import org.apache.hadoop.fs.{FileStatus, FileSystem, Path}
@@ -26,6 +26,7 @@ import org.apache.spark.sql.connector.catalog.{
 }
 import org.apache.spark.sql.connector.catalog.TableCapability.{BATCH_READ, BATCH_WRITE, TRUNCATE}
 import org.apache.spark.sql.connector.expressions.Transform
+import org.apache.spark.sql.connector.metric.{CustomMetric, CustomTaskMetric}
 import org.apache.spark.sql.connector.read.{
   Batch,
   InputPartition,
@@ -180,6 +181,8 @@ final private[datasource] class ToonScanBuilder(options: CaseInsensitiveStringMa
 
   override def toBatch: Batch = this
 
+  override def supportedCustomMetrics(): Array[CustomMetric] = ToonDataSourceMetrics.readMetrics
+
   override def planInputPartitions(): Array[InputPartition] = {
     val path = requirePath(options).fold(ToonDataSourceV2.raise, identity)
     val fs = path.getFileSystem(activeHadoopConf())
@@ -244,7 +247,7 @@ final private[datasource] class ToonPartitionReaderFactory(conf: SerializableCon
     val fs = path.getFileSystem(conf.value)
 
     new PartitionReader[InternalRow] {
-      private val stream = fs.open(path)
+      private val stream = new ToonCountingInputStream(fs.open(path))
       // A new decoder reports malformed input; passing the charset would replace it with U+FFFD
       private val reader =
         new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8.newDecoder()))
@@ -267,6 +270,12 @@ final private[datasource] class ToonPartitionReaderFactory(conf: SerializableCon
       }
 
       override def get(): InternalRow = InternalRow(UTF8String.fromString(content))
+
+      override def currentMetricsValues(): Array[CustomTaskMetric] =
+        ToonDataSourceMetrics.readValues(
+          if (consumed && content.nonEmpty) 1L else 0L,
+          stream.bytesRead,
+        )
 
       override def close(): Unit = {
         val readerClose = Try(reader.close())
@@ -332,6 +341,9 @@ final private[datasource] class ToonWriteBuilder(
       val hadoopConf = ToonDataSourceV2.activeHadoopConf()
 
       new Write {
+        override def supportedCustomMetrics(): Array[CustomMetric] =
+          ToonDataSourceMetrics.writeMetrics
+
         override def toBatch: BatchWrite = {
           val fs = outputPath.getFileSystem(hadoopConf)
           if (truncateTarget) {
@@ -519,16 +531,29 @@ final private[datasource] class ToonDataWriter(
 
   private val fieldsWithIndex = schema.fields.zipWithIndex
 
-  private val rows = new scala.collection.mutable.ArrayBuffer[JsonValue](maxRowsPerFile)
+  private val rows = new scala.collection.mutable.ArrayBuffer[JObj](maxRowsPerFile)
 
   private val createdFiles = scala.collection.mutable.ArrayBuffer.empty[Path]
 
   private var chunkIndex = 0
 
+  private var stagedRows = 0L
+
+  private var stagedBytes = 0L
+
+  // Spark polls during a write and for the last time before task commit. Store canonical
+  // encoded bodies for those rows, bounded independently of the (existing) buffered row data.
+  private val snapshot = new PendingChunk(key)
+
   override def write(record: InternalRow): Unit = {
     scalaConverter(record) match {
     case row: org.apache.spark.sql.Row =>
-      rows += SparkJsonInterop.rowToJsonValueWithFields(row, fieldsWithIndex)
+      SparkJsonInterop.rowToJsonValueWithFields(row, fieldsWithIndex) match {
+      case obj: JObj => rows += obj
+      case _         => ToonDataSourceV2.raise[Unit](
+          ToonDataSourceV2.InvalidOption("row", "unsupported JSON row conversion result")
+        )
+      }
       if (rows.size >= maxRowsPerFile) {
         flushChunk()
       }
@@ -539,6 +564,15 @@ final private[datasource] class ToonDataWriter(
     }
   }
 
+  override def currentMetricsValues(): Array[CustomTaskMetric] = {
+    val pending = rows.nonEmpty
+    ToonDataSourceMetrics.writeValues(
+      stagedRows + rows.size,
+      stagedBytes + (if (pending) snapshot.measure(rows) else 0L),
+      createdFiles.size.toLong + (if (pending) 1L else 0L),
+    )
+  }
+
   override def commit(): WriterCommitMessage = {
     flushChunk()
     ToonWriterCommitMessage(createdFiles.map(_.toString).toArray)
@@ -547,25 +581,36 @@ final private[datasource] class ToonDataWriter(
   override def abort(): Unit = {
     createdFiles.foreach(path => fs.delete(path, false))
     rows.clear()
+    snapshot.reset()
   }
 
   override def close(): Unit = {}
 
   private def flushChunk(): Unit = {
-    if (rows.isEmpty) {
-      ()
-    } else {
+    if (rows.nonEmpty) {
       val file = nextFilePath()
       chunkIndex += 1
+      // Unlike an unpolled write, a partially measured chunk can reuse its encoded rows.
+      // Complete the measurement only if the bounded cache can still be reused.
+      val cached = snapshot.finish(rows)
+      val fallback = if (cached) None else Some(encodedChunk())
+      val bytes = fallback.fold(snapshot.byteCount)(_.length.toLong)
       Using.resource(fs.create(file, true)) { out =>
-        val payload = JObj(scala.collection.immutable.VectorMap(key -> JArray(rows.toVector)))
-        val encoded =
-          Toon.encode(payload, EncodeOptions()).fold(ToonDataSourceV2.raiseThrowable, identity)
-        out.write(encoded.getBytes(StandardCharsets.UTF_8))
+        if (cached) snapshot.writeTo(out)
+        else out.write(fallback.get)
         createdFiles += file
-        rows.clear()
       }
+      stagedBytes += bytes
+      stagedRows += rows.size.toLong
+      rows.clear()
+      snapshot.reset()
     }
+  }
+
+  private def encodedChunk(): Array[Byte] = {
+    val payload = JObj(scala.collection.immutable.VectorMap(key -> JArray(rows.toVector)))
+    Toon.encode(payload, EncodeOptions()).fold(ToonDataSourceV2.raiseThrowable, identity)
+      .getBytes(StandardCharsets.UTF_8)
   }
 
   // `StagedMove.plan` keeps this name in the output, so it must be unique there. The task id keeps
