@@ -140,11 +140,10 @@ sbt jmhFull  # heavy run
   settings.
 - Harness: JMH via `sbt-jmh` 0.4.5. Single thread (`-t1`), single fork (`-f1`).
 - Quick config: `-i 1 -wi 1 -r 500ms -w 500ms` (fast sanity; noisy but useful for local checks).
-- Heavy config: `-i 5 -wi 5 -r 2s -w 2s` (more stable). CI runs this set with a soft 150s guard.
-- Reporting: CI also emits JSON (`-rf json -rff /tmp/jmh.json`) and posts a summary table on PRs.
-- Machine baseline (indicative): macOS Apple M‑series (M2/M3), Temurin Java 21, default power settings.
-- Guidance: close heavy apps/IDEs, plug in AC power, warm JVM before measurement. Numbers vary by OS/JVM/data
-  shapes-treat them as relative, not absolute.
+- The heavy CI run measures throughput and p99 sample time with `-i 5 -wi 5 -r 2s -w 2s`.
+  See the [hosted baseline and reproduction steps](docs/jmh-baseline.md) for the regression limits.
+- CI saves the JSON and Markdown results as artifacts and writes the comparison to the job summary.
+- For local comparisons, use the same machine, JVM and power settings for both revisions.
 
 ### Zero-overhead visitor pattern (v0.2.0+)
 

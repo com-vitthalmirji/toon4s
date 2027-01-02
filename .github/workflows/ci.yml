@@ -224,7 +224,7 @@ jobs:
         run: scala-cli run examples/scala-cli/quickstart.scala --server=false
 
   budget:
-    name: Budget Gate
+    name: Token savings smoke test
     runs-on: ubuntu-latest
     needs: [test]
     if: "!contains(github.event.head_commit.message, '[skip ci]') && !contains(github.event.head_commit.message, '[skip release]')"
@@ -257,7 +257,7 @@ jobs:
           cat /tmp/stats.txt
           PCT=$(awk -F'savings=' '/savings/ {split($2,a,"%"); print a[1]}' /tmp/stats.txt | tail -1)
           echo "savings=$PCT%"
-          THRESHOLD=${{ env.BUDGET_MIN_SAVINGS || '20' }}
+          THRESHOLD=20
           if [ "${PCT:-0}" -lt "$THRESHOLD" ]; then
             echo "Savings below threshold $THRESHOLD%" >&2
             exit 1
@@ -283,28 +283,21 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: sbt
+      - name: Test JMH comparison
+        run: python3 scripts/test_check_jmh.py
       - name: Precompile JMH
         run: sbt -Dsbt.log.noformat=true jmh/jmh:compile
-      - name: Heavy JMH run (soft timeout)
+      - name: Measure throughput and sample time
         run: |
           set -euo pipefail
           chmod +x scripts/jmh-heavy.sh
           ./scripts/jmh-heavy.sh | tee /tmp/jmh.txt
-      - name: Install jq
-        run: sudo apt-get update && sudo apt-get install -y jq
-      - name: Generate JMH summary markdown
+      - name: Compare against hosted baseline
         run: |
-          set -euo pipefail
-          if [ -f /tmp/jmh.json ]; then
-            echo "| Benchmark | Mode | Score | Units |" > /tmp/jmh.md
-            echo "| --- | --- | ---: | --- |" >> /tmp/jmh.md
-            jq -r '.[] | "| " + (.benchmark | split(".") | last) + " | " + .mode + " | " + (.primaryMetric.score|tostring) + " | " + .primaryMetric.scoreUnit + " |"' /tmp/jmh.json >> /tmp/jmh.md
-            cat /tmp/jmh.md
-          else
-            echo "No /tmp/jmh.json produced; skipping summary." > /tmp/jmh.md
-            cat /tmp/jmh.md
-          fi
+          set -eo pipefail
+          python3 scripts/check_jmh.py /tmp/jmh.json | tee /tmp/jmh.md "$GITHUB_STEP_SUMMARY"
       - name: Upload JMH results
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: jmh-results
