@@ -20,12 +20,35 @@ sbt "cli/testOnly *InferModeSpec"
 sbt scalafmtAll                     # format main and test sources; CI fails on unformatted code
 ```
 
-Before you push, run what CI runs:
+Before you request review, run the local Linux CI preflight (JDK 21, sbt,
+scala-cli, Git, Python 3, jq and the standard Linux util-linux/coreutils tools):
 
 ```bash
-sbt scalafmtCheckAll +test          # +test covers both Scala 2.13 and 3.3
-./smoke-tests/run-smoke.sh          # CLI round trip
+./scripts/ci-preflight.sh
 ```
+
+Allow tens of minutes with warm caches, and potentially an hour or longer
+on a cold cache. Each step prints its label and output, stopping at the
+first gating failure. The script serializes concurrent preflight runs for
+the same user, even across checkouts; avoid running other sbt commands in
+parallel. No sudo or GitHub credentials are required, but dependency and
+spec downloads need internet access.
+
+It covers the locally reproducible Linux checks, including both Scala
+and Spark versions, core Scaladoc, the published-artifact quickstart,
+token savings, and the JMH run. It does not execute macOS advisory checks,
+the Windows gating shard, or GitHub-only setup/artifacts/comments. Spark
+Scaladoc failures are warnings, as in CI. A green local run does not
+guarantee a green pull request on GitHub.
+
+Run `./scripts/ci-preflight.sh --check-workflow` to check the workflow
+snapshot without building. If it reports drift, review the workflow's
+jobs, commands, matrix, conditions and advisory steps, update the
+preflight mapping, then update its SHA-256 digest using
+`sha256sum .github/workflows/ci.yml`. This deliberately fails closed on
+any change, including comment-only edits. Do not just refresh the digest.
+The preflight's offline orchestration tests can be run with
+`python3 -m unittest discover -s scripts/tests -v`.
 
 ### Conformance fixtures
 
@@ -108,7 +131,7 @@ Maven Central.
 GitHub actions runs:
 
 1. **Quick checks**: scalafmt + `+compile` on Ubuntu.
-2. **Matrix tests**: Linux/macOS/Windows × Scala 2.13 & 3.3, with test-report artifacts when a shard fails.
+2. **Matrix tests**: Linux Scala 2.13 & 3.3, Windows Scala 3.3 (gating), and macOS Scala 3.3 (advisory), with test-report artifacts when a shard fails.
 3. **Spark compatibility**: `sparkIntegration/test` on Spark 3.5.0 and 4.0.1 (runs in parallel).
 4. **Smoke**: CLI round trip script on Ubuntu.
 5. **All checks pass** “gate” job.
