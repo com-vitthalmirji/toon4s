@@ -91,6 +91,33 @@ object Encoders {
     writer.toString
   }
 
+  /**
+   * Internal chunk helpers: an object-array header and independently delimited row bodies. The
+   * caller must infer a layout for the complete array and use that layout for every segment. Fixed
+   * default options match the Spark writer's canonical encoding (no replacer/key folding).
+   */
+  private[toon4s] def defaultObjectArrayHeader(
+      key: String,
+      length: Int,
+      layout: Option[Vector[TabularField]],
+  ): String = layout match {
+  case Some(fields) => formatTabularHeader(length, Some(key), fields, Delimiter.Comma)
+  case None         => formatHeader(length, Some(key), Nil, Delimiter.Comma)
+  }
+
+  private[toon4s] def defaultObjectArrayBody(
+      rows: Vector[JObj],
+      layout: Option[Vector[TabularField]],
+  ): String = {
+    val options = EncodeOptions()
+    val writer = new LineWriter(options.indent)
+    layout match {
+    case Some(fields) => emitTabularRows(rows, fields, writer, 1, options.delimiter)
+    case None         => encodeListItems(rows, writer, 1, options, allowFolding = true)
+    }
+    writer.toString
+  }
+
   private def formatHeader(
       length: Int,
       key: Option[String],

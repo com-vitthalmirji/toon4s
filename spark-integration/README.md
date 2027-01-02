@@ -314,6 +314,12 @@ Every append adds new files, also from another application. Running the same app
 
 The files of a write are moved one by one, not all at once. If a move fails part way, the write fails, but the files that were already moved stay in the output. Running the same append again then adds their rows again. This is still open in [#161](https://github.com/com-vitthalmirji/toon4s/issues/161).
 
+Spark's SQL query page reports native TOON row and byte counts for batch scans, and row, byte and file counts for batch writes. A read row is one nonempty TOON document, not one record inside that document; bytes are the original UTF-8 payload (including line endings) delivered to the decoder. For successful writes, the counts include every chunk of the successful tasks, including final partial chunks, and exclude filesystem checksum/staging metadata. During a write they include the current buffered chunk as if flushed. Metrics on a failed query are not a committed-file manifest; a failed job-level rename can leave partial output.
+
+Spark polls write metrics before committing tasks. TOON incrementally encodes new buffered rows and reuses their canonical body bytes when flushing. A tabular chunk may switch to list layout once; when that happens, the current prefix is encoded again. Additional retained encoding is bounded to 4 MiB of serialized headers and bodies (with separators) and 4096 segments per task chunk. Beyond either budget the byte counters remain exact but the final write uses the original whole-chunk encoding. Individual large values can still require transient memory proportional to their encoded size, as in the original writer. No additional filesystem scans or reads are required.
+
+Existing `ToonMetrics`, production reports and dataset metrics remain unchanged. Their JSON comparison and token-saving ratio are explicit measurements rather than Spark-native read/write counts; they can disagree when measuring a different dataset or encoding.
+
 Note: `format("toon")` commit uses filesystem rename semantics. On object stores, rename behavior can differ from HDFS/local filesystems. For object-store-heavy pipelines, prefer `writeToon(...)` and validate commit behavior in your environment.
 
 ### Spark SQL extensions provider
