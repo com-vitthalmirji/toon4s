@@ -40,6 +40,7 @@ import org.apache.spark.sql.types.{StringType, StructField, StructType}
 import org.apache.spark.sql.util.CaseInsensitiveStringMap
 import org.apache.spark.unsafe.types.UTF8String
 import org.apache.spark.util.SerializableConfiguration
+import org.slf4j.LoggerFactory
 
 /**
  * Third-party TOON DataSource V2.
@@ -407,31 +408,150 @@ final private[datasource] class ToonBatchWrite(
         if (fs.exists(tempPath))
           fs.listStatus(tempPath).filter(_.isFile).map(_.getPath.getName).toSet
         else Set.empty[String]
-      StagedMove
+      val moves = StagedMove
         .plan(messages.toVector, tempPath, staged, finalPath)
         .fold(ToonDataSourceV2.raise, identity)
-        .foreach { move =>
-          if (!fs.rename(move.from, move.to)) {
-            ToonDataSourceV2.raise[Unit](
-              ToonDataSourceV2.CommitFailure(s"Failed to rename ${move.from} to ${move.to}")
-            )
-          }
-        }
+      verifyDestinationsAvailable(fs, moves)
+      applyMoves(fs, moves.toList, Vector.empty).left.foreach {
+        case (primary, moved) =>
+          rollbackMoved(fs, moved, primary)
+          ToonDataSourceV2.raiseThrowable[Unit](primary)
+      }
     }.toEither
 
-    val cleanupResult = Try {
-      fs.delete(tempPath, true)
-    }.toEither
+    val cleanupResult = cleanStaging(fs, tempPath)
 
-    moveResult.left.foreach(ToonDataSourceV2.raiseThrowable[Unit])
-    cleanupResult.left.foreach(ToonDataSourceV2.raiseThrowable[Unit])
+    moveResult match {
+    case Left(primary) =>
+      cleanupResult.left.foreach(primary.addSuppressed)
+      ToonDataSourceV2.raiseThrowable[Unit](primary)
+    case Right(()) =>
+      // Once every rename succeeded, the write is published; throwing on leftover staging would
+      // cause Spark to abort/retry an already-committed append and duplicate rows.
+      cleanupResult.left.foreach { cleanupError =>
+        ToonBatchWrite.logger.warn(
+          s"Committed TOON output to $finalPath for query $queryId, but failed to clean up staging directory $tempPath: ${cleanupError.getMessage}",
+          cleanupError,
+        )
+      }
+    }
   }
 
   override def abort(messages: Array[WriterCommitMessage]): Unit = {
     val tempPath = new Path(new Path(outputPath, "_temporary"), queryId)
     val fs = tempPath.getFileSystem(conf)
-    Try(fs.delete(tempPath, true)).failed.foreach(ToonDataSourceV2.raiseThrowable[Unit])
+    cleanStaging(fs, tempPath).left.foreach(ToonDataSourceV2.raiseThrowable[Unit])
   }
+
+  private def verifyDestinationsAvailable(fs: FileSystem, moves: Vector[StagedMove]): Unit =
+    moves.foreach { move =>
+      val exists = Try(fs.exists(move.to)).toEither.fold(
+        err =>
+          ToonDataSourceV2.raise[Boolean](
+            ToonDataSourceV2.CommitFailure(
+              s"Failed to check destination ${move.to} before commit: ${err.getMessage}"
+            )
+          ),
+        identity,
+      )
+      if (exists) {
+        ToonDataSourceV2.raise[Unit](
+          ToonDataSourceV2.CommitFailure(s"Destination already exists: ${move.to}")
+        )
+      }
+    }
+
+  private def cleanStaging(fs: FileSystem, tempPath: Path): Either[Throwable, Unit] =
+    Try {
+      if (fs.exists(tempPath) && !fs.delete(tempPath, true) && fs.exists(tempPath)) {
+        ToonDataSourceV2.raise[Unit](
+          ToonDataSourceV2.CommitFailure(s"Failed to clean up staging directory $tempPath")
+        )
+      }
+    }.toEither
+
+  @tailrec
+  private def applyMoves(
+      fs: FileSystem,
+      remaining: List[StagedMove],
+      moved: Vector[Path],
+  ): Either[(Throwable, Vector[Path]), Unit] =
+    remaining match {
+    case Nil =>
+      Right(())
+    case move :: tail =>
+      Try(fs.exists(move.to)).toEither match {
+      case Right(true) =>
+        val primary = ToonDataSourceV2.toException(
+          ToonDataSourceV2.CommitFailure(
+            s"Destination already exists before renaming ${move.from} to ${move.to}; check ${move.to} before retrying append"
+          )
+        )
+        Left(primary -> moved)
+      case Left(checkErr) =>
+        val primary = new IllegalArgumentException(
+          s"Failed to verify destination ${move.to} before renaming ${move.from}; destination ${move.to} may have been published or already existed and must be checked before retrying append (${checkErr.getMessage})",
+          checkErr,
+        )
+        Left(primary -> moved)
+      case Right(false) =>
+        val renamed = Try(fs.rename(move.from, move.to)).toEither.flatMap {
+          case true  => Right(())
+          case false =>
+            Left(
+              ToonDataSourceV2.toException(
+                ToonDataSourceV2.CommitFailure(s"Failed to rename ${move.from} to ${move.to}")
+              )
+            )
+        }
+        renamed match {
+        case Right(()) =>
+          applyMoves(fs, tail, moved :+ move.to)
+        case Left(ex) =>
+          val primary = wrapRenameFailure(move, ex)
+          // Ownership was verified immediately above (`fs.exists(move.to) == false`), so if the
+          // rename created `move.to` before failing, rollback may remove it.
+          Left(primary -> (moved :+ move.to))
+        }
+      }
+    }
+
+  private def wrapRenameFailure(move: StagedMove, cause: Throwable): Throwable = {
+    val base = s"Failed to rename ${move.from} to ${move.to}"
+    val alreadyNamed = Option(cause.getMessage).exists(_.contains(base))
+    if (alreadyNamed) cause else new IllegalArgumentException(s"$base: ${cause.getMessage}", cause)
+  }
+
+  // Delete only destinations owned by this commit so unrelated files and earlier appends remain
+  // intact; attach any delete failure without hiding the primary rename error.
+  private def rollbackMoved(fs: FileSystem, moved: Vector[Path], primary: Throwable): Unit =
+    moved.reverseIterator.foreach { path =>
+      val outcome = Try {
+        if (fs.exists(path) && !fs.delete(path, false)) {
+          ToonDataSourceV2.raise[Unit](
+            ToonDataSourceV2.CommitFailure(
+              s"Failed to roll back partial commit file $path; check before retrying append"
+            )
+          )
+        }
+      }.toEither
+      outcome.left.foreach { err =>
+        val withPath =
+          if (Option(err.getMessage).exists(_.contains(path.toString))) err
+          else
+            new IllegalArgumentException(
+              s"Failed to roll back partial commit file $path; check before retrying append: ${err.getMessage}",
+              err,
+            )
+        primary.addSuppressed(withPath)
+      }
+    }
+
+}
+
+private[datasource] object ToonBatchWrite {
+
+  private val logger = LoggerFactory.getLogger(classOf[ToonBatchWrite])
 
 }
 

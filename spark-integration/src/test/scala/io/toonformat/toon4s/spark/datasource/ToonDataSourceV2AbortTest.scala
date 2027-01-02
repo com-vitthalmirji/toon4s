@@ -2,6 +2,9 @@ package io.toonformat.toon4s.spark.datasource
 
 import java.net.URI
 import java.nio.file.{Files, Path => JPath}
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 import scala.jdk.CollectionConverters._
 import scala.util.Using
@@ -129,6 +132,112 @@ class ToonDataSourceV2AbortTest extends SparkTestSuite {
     }
   }
 
+  test(
+    "format(toon): partial commit rename failure rolls back first file, keeps unrelated files, cleans staging, and retries safely"
+  ) {
+    assume(!isWindows, "TOON datasource write tests need winutils on Windows CI")
+    withTempDir("toon-ds-v2-partial-abort") { dir =>
+      val output = dir.resolve("output")
+      val sparkSession = spark
+      import sparkSession.implicits._
+
+      // Seed earlier append output and an unrelated hidden file in the target directory.
+      Seq(10)
+        .toDF("id")
+        .repartition(1)
+        .write
+        .format("toon")
+        .mode("append")
+        .option("path", output.toAbsolutePath.toString)
+        .option("key", "rows")
+        .save()
+      val unrelated = output.resolve("_unrelated.txt")
+      Files.writeString(unrelated, "preserve-me")
+      val priorToonFiles = filesUnder(output).toSet
+      assertEquals(priorToonFiles.size, 1)
+
+      val token = UUID.randomUUID().toString
+      val hadoopConf = spark.sparkContext.hadoopConfiguration
+      hadoopConf.set("fs.partialfail.impl", classOf[PartialFailRenameRawFileSystem].getName)
+      hadoopConf.setBoolean("fs.partialfail.impl.disable.cache", true)
+      hadoopConf.set(PartialFailRenameRawFileSystem.TokenKey, token)
+      PartialFailRenameRawFileSystem.register(token, failOnRenameNumber = 2)
+
+      try {
+        val failure = intercept[Exception] {
+          Seq(1, 2, 3, 4)
+            .toDF("id")
+            .repartition(2)
+            .write
+            .format("toon")
+            .mode("append")
+            .option("path", s"partialfail://${output.toAbsolutePath}")
+            .option("key", "rows")
+            .option("maxRowsPerFile", "2")
+            .save()
+        }
+
+        assert(
+          Iterator
+            .iterate[Throwable](failure)(_.getCause)
+            .takeWhile(_ != null)
+            .exists(e => Option(e.getMessage).exists(_.contains("Failed to rename"))),
+          Iterator
+            .iterate[Throwable](failure)(_.getCause)
+            .takeWhile(_ != null)
+            .map(e => s"${e.getClass.getName}: ${e.getMessage}")
+            .mkString("\n"),
+        )
+        assertEquals(PartialFailRenameRawFileSystem.renameCount(token), 2)
+
+        // First file moved before the second failed must have been rolled back; staging is removed.
+        assertEquals(filesUnder(output).toSet, priorToonFiles)
+        assertEquals(filesUnder(output.resolve("_temporary")), Nil)
+        assertEquals(Files.readString(unrelated), "preserve-me")
+
+        // Readers see only the pre-failure append, zero partial rows from the aborted write.
+        val visibleAfterFailure = spark.read
+          .format("toon")
+          .option("path", output.toAbsolutePath.toString)
+          .load()
+          .take(20)
+          .map(_.getString(0))
+          .toSeq
+        assertEquals(visibleAfterFailure, Seq("rows[1]{id}:\n  10"))
+
+        // Retrying the failed append publishes every row once without duplicates.
+        Seq(1, 2, 3, 4)
+          .toDF("id")
+          .repartition(2)
+          .write
+          .format("toon")
+          .mode("append")
+          .option("path", output.toAbsolutePath.toString)
+          .option("key", "rows")
+          .option("maxRowsPerFile", "2")
+          .save()
+
+        val afterRetry = spark.read
+          .format("toon")
+          .option("path", output.toAbsolutePath.toString)
+          .load()
+          .take(20)
+          .map(_.getString(0))
+          .mkString("\n")
+        Seq(10, 1, 2, 3, 4).foreach { id =>
+          val occurrences = afterRetry.linesIterator.count(_ == s"  $id")
+          assertEquals(occurrences, 1, s"expected id=$id once after retry, got:\n$afterRetry")
+        }
+        assertEquals(Files.readString(unrelated), "preserve-me")
+      } finally {
+        PartialFailRenameRawFileSystem.unregister(token)
+        hadoopConf.unset(PartialFailRenameRawFileSystem.TokenKey)
+        hadoopConf.unset("fs.partialfail.impl")
+        hadoopConf.unset("fs.partialfail.impl.disable.cache")
+      }
+    }
+  }
+
   test("abort is safe when nothing was staged") {
     assume(!isWindows, "TOON datasource write tests need winutils on Windows CI")
     withTempDir("toon-ds-v2-empty-abort") { output =>
@@ -149,5 +258,50 @@ final private[datasource] class FailRenameRawFileSystem extends RawLocalFileSyst
   override def getScheme: String = "failrename"
 
   override def rename(src: Path, dst: Path): Boolean = false
+
+}
+
+// Lets the first N-1 TOON part renames succeed and fails the Nth rename deterministically across
+// driver/executor FileSystem instances via a per-test registry token.
+final private[datasource] class PartialFailRenameRawFileSystem extends RawLocalFileSystem {
+
+  override def getUri: URI = URI.create("partialfail:///")
+
+  override def getScheme: String = "partialfail"
+
+  override def rename(src: Path, dst: Path): Boolean = {
+    val isToonPart = dst.getName.endsWith(".toon") && dst.getParent != null &&
+      dst.getParent.getName != "_temporary"
+    val fail =
+      if (!isToonPart) false
+      else PartialFailRenameRawFileSystem.shouldFailRename(Option(getConf).flatMap(c =>
+        Option(c.get(PartialFailRenameRawFileSystem.TokenKey))
+      ))
+    if (fail) false else super.rename(src, dst)
+  }
+
+}
+
+private[datasource] object PartialFailRenameRawFileSystem {
+
+  val TokenKey = "toon4s.test.partialfail.token"
+
+  final private case class State(failOnRenameNumber: Int, counter: AtomicInteger)
+
+  private val states = new ConcurrentHashMap[String, State]()
+
+  def register(token: String, failOnRenameNumber: Int): Unit =
+    states.put(token, State(failOnRenameNumber, new AtomicInteger(0))): Unit
+
+  def unregister(token: String): Unit =
+    states.remove(token): Unit
+
+  def renameCount(token: String): Int =
+    Option(states.get(token)).map(_.counter.get()).getOrElse(0)
+
+  def shouldFailRename(tokenOpt: Option[String]): Boolean =
+    tokenOpt.flatMap(t => Option(states.get(t))).exists { state =>
+      state.counter.incrementAndGet() == state.failOnRenameNumber
+    }
 
 }
