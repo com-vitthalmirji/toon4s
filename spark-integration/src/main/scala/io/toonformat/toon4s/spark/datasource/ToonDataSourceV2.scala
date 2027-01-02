@@ -115,7 +115,7 @@ private[datasource] object ToonDataSourceV2 {
   }
 
   def toException(error: DataSourceError): IllegalArgumentException =
-    new IllegalArgumentException(error.message)
+    ToonDataSourceException.from(error)
 
   def raise[A](error: DataSourceError): A =
     throw toException(error)

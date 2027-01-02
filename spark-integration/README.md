@@ -308,6 +308,19 @@ val toonDf = spark.read
   .load()
 ```
 
+The connector's typed errors expose a Spark condition, SQLSTATE, and message parameters
+via `SparkThrowable` (Spark 3.5: `getErrorClass`, Spark 4: `getCondition`). The conditions
+are defined in `src/main/resources/error/toon4s-error-conditions.json`. The existing
+human-readable error message and `IllegalArgumentException` compatibility are preserved.
+A malformed UTF-8 file uses `TOON4S_INVALID_ENCODING` with the `path` parameter. The raw
+reader still returns valid UTF-8 text without parsing TOON syntax, so it cannot report a
+TOON syntax error's line or column. That requires a separate, explicitly decoded read
+path. The commit behavior below is unchanged. The conditions belong to the connector's
+catalog, not Spark's built-in catalog: Spark's `STANDARD` JSON error formatter looks up
+templates in the built-in catalog and does not support these external conditions. Consumers
+should read the `SparkThrowable` metadata directly; JDBC and other remote error transport
+formats are not established by this change.
+
 `format("toon")` moves only the files of task attempts that Spark committed. A retried or speculative task does not add its rows twice.
 
 Every append adds new files, also from another application. Running the same append again adds its rows again. Use `mode("overwrite")` to replace the output.
