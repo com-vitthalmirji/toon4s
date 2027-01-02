@@ -1,0 +1,42 @@
+{
+  "decode_list": {
+    "thrpt": {
+      "median": 738.453062976019,
+      "margin_pct": 52
+    },
+    "sample": {
+      "median": 0.002964,
+      "margin_pct": 77
+    }
+  },
+  "decode_nested": {
+    "thrpt": {
+      "median": 576.0597623589142,
+      "margin_pct": 55
+    },
+    "sample": {
+      "median": 0.0031799999999999997,
+      "margin_pct": 102
+    }
+  },
+  "decode_tabular": {
+    "thrpt": {
+      "median": 836.2123982642024,
+      "margin_pct": 54
+    },
+    "sample": {
+      "median": 0.002748,
+      "margin_pct": 92
+    }
+  },
+  "encode_object": {
+    "thrpt": {
+      "median": 789.7148972987703,
+      "margin_pct": 53
+    },
+    "sample": {
+      "median": 0.002784,
+      "margin_pct": 80
+    }
+  }
+}
